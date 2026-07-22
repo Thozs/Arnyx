@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+if ! git diff --cached --name-only | grep -qx "bin/arn"; then
+    exit 0
+fi
+
+echo ":: bin/arn mudou — regenerando aliases/ a partir dele..."
+
+if ! ./tools/build-aliases.sh; then
+    echo "✗ build-aliases.sh falhou — commit abortado." >&2
+    exit 1
+fi
+
+git add aliases/
+echo "✓ aliases/ atualizado e incluído neste commit."

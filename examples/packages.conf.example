@@ -1,0 +1,10 @@
+
+[pacman]
+base
+base-devel
+btop
+fish
+neovim
+
+[yay]
+visual-studio-code-bin
