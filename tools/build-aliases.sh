@@ -46,4 +46,4 @@ done <<< "$pairs"
 
 echo "✓ $count aliases gerados a partir de bin/arn"
 echo "✓ $FISH_OUT"
-echo "✓ $SH_OUT (compartilhado entre bash e zsh)"
+echo "✓ $SH_OUT"
