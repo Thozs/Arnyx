@@ -15,8 +15,9 @@ if [[ ! -f "$ARN_BIN" ]]; then
     exit 1
 fi
 
-pairs="$(awk '
-    /ALIASES FISH/ { capture=1; next }
+MARKER='${BOLD}ALIASES FISH${NC}'
+pairs="$(awk -v marker="$MARKER" '
+    $0 == marker { capture=1; next }
     capture && /^[[:space:]]*$/ { exit }
     capture && /→/ {
         line=$0
@@ -46,4 +47,4 @@ done <<< "$pairs"
 
 echo "✓ $count aliases gerados a partir de bin/arn"
 echo "✓ $FISH_OUT"
-echo "✓ $SH_OUT"
+echo "✓ $SH_OUT (compartilhado entre bash e zsh)"
