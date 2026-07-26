@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -15,11 +16,9 @@ for f in "$ARCH_GLUE" "$PACMAN_SRC" "$AUR_SRC" "$CORE"; do
 done
 
 mkdir -p "$(dirname "$OUT")"
-
 {
     echo "#!/usr/bin/env bash"
     echo
-
     tail -n +2 "$ARCH_GLUE"
     echo
     tail -n +2 "$PACMAN_SRC"
@@ -30,5 +29,4 @@ mkdir -p "$(dirname "$OUT")"
 } > "$OUT"
 
 chmod +x "$OUT"
-
 echo "✓ bin/arn gerado a partir de backends/ + src/core.sh"
