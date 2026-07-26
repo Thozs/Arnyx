@@ -1,5 +1,111 @@
 #!/usr/bin/env bash
 
+ARCH_SOURCES=(pacman aur)
+
+_install_pkg() {
+    local manager="$1" pkg="$2"
+    if [[ "$manager" == "pacman" ]]; then
+        pacman_install "$pkg" && return 0
+    else
+        aur_install "$pkg" && return 0
+    fi
+
+    warn "Instalação de '$pkg' falhou. Removendo do .conf..."
+    _remove_from_conf "$pkg"
+    err "'$pkg' não foi encontrado ou houve erro. Nome removido da lista."
+    return 1
+}
+
+_install_batch() {
+    local manager="$1"; shift
+    local pkgs=("$@")
+    (( ${#pkgs[@]} )) || return 0
+
+    if [[ "$manager" == "pacman" ]]; then
+        pacman_install_batch "${pkgs[@]}" && return 0
+    else
+        aur_install_batch "${pkgs[@]}" && return 0
+    fi
+
+    warn "Instalação em lote falhou, tentando pacote a pacote pra achar o culpado..."
+    local pkg
+    for pkg in "${pkgs[@]}"; do
+        pacman -Q "$pkg" &>/dev/null || _install_pkg "$manager" "$pkg" || true
+    done
+}
+
+pacman_available() {
+    pacman -Si "$1" &>/dev/null
+}
+
+pacman_search() {
+    LC_ALL=C pacman -Ss "$1" 2>/dev/null | awk '
+        /^[a-zA-Z0-9_.+-]+\// {
+            split($1, a, "/"); name = a[2]
+            d = ""
+            if ((getline d) > 0) sub(/^[ \t]+/, "", d)
+            printf "pacman\t%s\t%s\n", name, d
+        }
+    '
+}
+
+pacman_install() {
+    sudo pacman -S --needed "$1"
+}
+
+pacman_install_batch() {
+    local pkgs=("$@")
+    (( ${#pkgs[@]} )) || return 0
+    sudo pacman -S --needed "${pkgs[@]}"
+}
+
+pacman_upgrade() {
+    sudo pacman -Syu
+}
+
+aur_detect_helper() {
+    echo "yay"
+}
+
+aur_available() {
+    local helper; helper="$(aur_detect_helper)"
+    command -v "$helper" >/dev/null 2>&1 || return 1
+    "$helper" -Si "$1" &>/dev/null
+}
+
+aur_search() {
+    local helper; helper="$(aur_detect_helper)"
+    command -v "$helper" >/dev/null 2>&1 || return 0
+    LC_ALL=C "$helper" -Ssa "$1" 2>/dev/null | awk '
+        /^aur\// {
+            split($1, a, "/"); name = a[2]
+            d = ""
+            if ((getline d) > 0) sub(/^[ \t]+/, "", d)
+            printf "yay\t%s\t%s\n", name, d
+        }
+    '
+}
+
+aur_install() {
+    local helper; helper="$(aur_detect_helper)"
+    command -v "$helper" >/dev/null 2>&1 || { err "'$helper' não encontrado. Instale o helper AUR antes de continuar."; return 1; }
+    "$helper" -S --needed --cleanmenu=false --diffmenu=false --removemake "$1"
+}
+
+aur_install_batch() {
+    local helper; helper="$(aur_detect_helper)"
+    command -v "$helper" >/dev/null 2>&1 || { err "'$helper' não encontrado. Instale o helper AUR antes de continuar."; return 1; }
+    local pkgs=("$@")
+    (( ${#pkgs[@]} )) || return 0
+    "$helper" -S --needed --cleanmenu=false --diffmenu=false --removemake "${pkgs[@]}"
+}
+
+aur_upgrade() {
+    local helper; helper="$(aur_detect_helper)"
+    command -v "$helper" >/dev/null 2>&1 || { err "'$helper' não encontrado. Instale o helper AUR antes de continuar."; return 1; }
+    "$helper" -Syu --aur
+}
+
 set -uo pipefail
 
 CONF="${XDG_CONFIG_HOME:-$HOME/.config}/arnyx/packages.conf"
@@ -113,42 +219,6 @@ _add_to_conf() {
         { print }
         END { if (in_sec) emit() }
     ' "$CONF" > "$tmp" && mv "$tmp" "$CONF"
-}
-
-_install_pkg() {
-    local manager="$1" pkg="$2"
-    if [[ "$manager" == "pacman" ]]; then
-        if sudo pacman -S --needed "$pkg"; then
-            return 0
-        fi
-    else
-        if yay -S --needed --cleanmenu=false --diffmenu=false --removemake "$pkg"; then
-            return 0
-        fi
-    fi
-
-    warn "Instalação de '$pkg' falhou. Removendo do .conf..."
-    _remove_from_conf "$pkg"
-    err "'$pkg' não foi encontrado ou houve erro. Nome removido da lista."
-    return 1
-}
-
-_install_batch() {
-    local manager="$1"; shift
-    local pkgs=("$@")
-    (( ${#pkgs[@]} )) || return 0
-
-    if [[ "$manager" == "pacman" ]]; then
-        sudo pacman -S --needed "${pkgs[@]}" && return 0
-    else
-        yay -S --needed --cleanmenu=false --diffmenu=false --removemake "${pkgs[@]}" && return 0
-    fi
-
-    warn "Instalação em lote falhou, tentando pacote a pacote pra achar o culpado..."
-    local pkg
-    for pkg in "${pkgs[@]}"; do
-        pacman -Q "$pkg" &>/dev/null || _install_pkg "$manager" "$pkg" || true
-    done
 }
 
 cmd_init() {
@@ -266,39 +336,16 @@ cmd_install() {
             continue
         fi
 
-        if pacman -Si "$pkg" &>/dev/null; then
+        if pacman_available "$pkg"; then
             info "'$pkg' encontrado no repo oficial → pacman"
             cmd_add pacman "$pkg"
-        elif yay -Si "$pkg" &>/dev/null; then
+        elif aur_available "$pkg"; then
             info "'$pkg' encontrado no AUR → yay"
             cmd_add yay "$pkg"
         else
             err "'$pkg' não encontrado nem no repo oficial nem no AUR."
         fi
     done
-}
-
-_search_repo() {
-    LC_ALL=C pacman -Ss "$1" 2>/dev/null | awk '
-        /^[a-zA-Z0-9_.+-]+\// {
-            split($1, a, "/"); name = a[2]
-            d = ""
-            if ((getline d) > 0) sub(/^[ \t]+/, "", d)
-            printf "pacman\t%s\t%s\n", name, d
-        }
-    '
-}
-
-_search_aur() {
-    command -v yay >/dev/null 2>&1 || return 0
-    LC_ALL=C yay -Ssa "$1" 2>/dev/null | awk '
-        /^aur\// {
-            split($1, a, "/"); name = a[2]
-            d = ""
-            if ((getline d) > 0) sub(/^[ \t]+/, "", d)
-            printf "yay\t%s\t%s\n", name, d
-        }
-    '
 }
 
 cmd_search() {
@@ -310,7 +357,7 @@ cmd_search() {
 
     info "Buscando '$term' no repo oficial e no AUR..."
     local results
-    results="$( { _search_repo "$term"; _search_aur "$term"; } )"
+    results="$( { pacman_search "$term"; aur_search "$term"; } )"
     [[ -n "$results" ]] || { warn "Nada encontrado pra '$term'."; return; }
 
     local lines=() manager name desc status
@@ -613,19 +660,19 @@ cmd_upgrade() {
         pacman)
             header "Upgrade — pacman (repositórios oficiais)"
             info "Atualizando pacman..."
-            sudo pacman -Syu
+            pacman_upgrade
             ;;
         yay|aur)
             header "Upgrade — AUR (yay)"
             info "Atualizando AUR (yay)..."
-            yay -Syu --aur
+            aur_upgrade
             ;;
         all)
             header "Upgrade — atualizando todos os pacotes"
             info "Atualizando pacman..."
-            sudo pacman -Syu
+            pacman_upgrade
             info "Atualizando AUR (yay)..."
-            yay -Syu --aur
+            aur_upgrade
             ;;
         *)
             die "Uso: upgrade [pacman|yay]"

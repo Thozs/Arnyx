@@ -4,16 +4,23 @@ set -euo pipefail
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
-if ! git diff --cached --name-only | grep -qx "bin/arn"; then
+if ! git diff --cached --name-only | grep -qE '^(src/core\.sh|backends/.*\.sh)$'; then
     exit 0
 fi
 
-echo ":: bin/arn mudou — regenerando aliases/ a partir dele..."
+echo ":: src/core.sh ou backends/ mudou — regenerando bin/arn..."
+
+if ! ./tools/build-arn.sh; then
+    echo "✗ build-arn.sh falhou — commit abortado." >&2
+    exit 1
+fi
+
+echo ":: regenerando aliases/ a partir do bin/arn recém-gerado..."
 
 if ! ./tools/build-aliases.sh; then
     echo "✗ build-aliases.sh falhou — commit abortado." >&2
     exit 1
 fi
 
-git add aliases/
-echo "✓ aliases/ atualizado e incluído neste commit."
+git add bin/arn aliases/
+echo "✓ bin/arn e aliases/ atualizados e incluídos neste commit."
