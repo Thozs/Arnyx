@@ -1,24 +1,44 @@
 #!/usr/bin/env bash
 
+_portage_strip_color() { sed 's/\x1b\[[0-9;]*m//g'; }
+
 portage_available() {
-    emerge -s "^$1\$" 2>/dev/null | grep -q '^\*'
+    local pkg="$1"
+    command -v qsearch >/dev/null 2>&1 || { warn "qsearch não encontrado (pacote app-portage/portage-utils)."; return 1; }
+    qsearch "$pkg" 2>/dev/null | _portage_strip_color | awk -F': ' -v p="$pkg" '
+        NF>=2 { n=$1; sub(/.*\//, "", n); if (n == p) { found=1; exit } }
+        END { exit !found }
+    '
 }
 
 portage_search() {
     local term="$1"
-    emerge -s "$term" 2>/dev/null | awk -v mgr="pacman" '
-        /^\*/ {
-            name = $2
-            desc = ""
-            getline d
-            if (d ~ /^ {2,}/) { sub(/^[ \t]+/, "", d); desc = d }
-            printf "%s\t%s\t%s\n", mgr, name, desc
+    command -v qsearch >/dev/null 2>&1 || return 0
+    qsearch "$term" 2>/dev/null | _portage_strip_color | awk -F': ' -v mgr="pacman" '
+        NF>=2 {
+            n=$1; sub(/.*\//, "", n)
+            desc=$0; sub(/^[^:]*: /, "", desc)
+            printf "%s\t%s\t%s\n", mgr, n, desc
         }
     '
 }
 
 portage_install() {
-    sudo emerge --ask=n "$1"
+    local pkg="$1"
+    local log; log="$(mktemp)"
+
+    sudo emerge --ask=n "$pkg" 2>&1 | tee "$log"
+    local status="${PIPESTATUS[0]}"
+
+    local masked=0
+    if (( status != 0 )) && grep -q "have been masked" "$log"; then
+        masked=1
+    fi
+    rm -f "$log"
+
+    (( masked )) && return 2
+    (( status == 130 )) && return 3
+    return "$status"
 }
 
 portage_install_batch() {

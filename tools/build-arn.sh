@@ -13,7 +13,7 @@ for arg in "$@"; do
 done
 
 if [[ -z "$BACKEND" ]]; then
-    if [[ -f /etc/os-release ]] && grep -qi '^ID=gentoo' /etc/os-release; then
+    if [[ -f /etc/os-release ]] && grep -qiE '^ID=("|'"'"')?gentoo' /etc/os-release; then
         BACKEND="gentoo"
     else
         BACKEND="arch"
@@ -60,4 +60,39 @@ mkdir -p "$(dirname "$OUT")"
 } > "$OUT"
 
 chmod +x "$OUT"
+
+if [[ "$BACKEND" == "gentoo" ]]; then
+    sed -i 's/\bpacman\b/portage/g' "$OUT"
+
+    sed -i \
+        -e '/Seção \[yay\]/d' \
+        -e '/^\[yay\]$/d' \
+        -e 's/"\$manager" == "portage" || "\$manager" == "yay"/"$manager" == "portage"/' \
+        -e 's/Uso: add <portage|yay>/Uso: add <portage>/' \
+        -e 's#não encontrado nem no repo oficial nem no AUR\.#não encontrado no repo oficial.#' \
+        -e 's#não encontrado com esse nome exato no repo/AUR#não encontrado com esse nome exato no repo oficial#' \
+        -e 's#(repo/AUR pode ter renomeado)#(o repo pode ter renomeado)#' \
+        -e 's#não verificado no repo/AUR ao adotar#não verificado no repo oficial ao adotar#' \
+        -e 's/no repo oficial e no AUR/no repo oficial/' \
+        -e 's/Uso: upgrade \[portage|yay\]/Uso: upgrade [portage]/' \
+        -e 's#Detecta portage/AUR sozinho#Detecta portage sozinho#' \
+        -e 's/Busca no repo oficial + AUR/Busca no repo oficial/' \
+        -e 's/add <portage|yay> <pkg>/add <portage> <pkg>  /' \
+        -e 's/Atualiza todos os pacotes (portage + AUR)/Atualiza todos os pacotes/' \
+        -e '/upgrade yay .*Atualiza somente pacotes AUR/d' \
+        "$OUT"
+
+    awk '
+        /\[yay \/ AUR\]/ { skip=11 }
+        skip>0 { skip--; next }
+        { print }
+    ' "$OUT" > "$OUT.tmp" && mv "$OUT.tmp" "$OUT"
+    chmod +x "$OUT"
+
+    sed -i \
+        -e '/arnua *→ arn upgrade yay/d' \
+        -e '/arnrb *→ arn rollback/a\  arnunmask               → arn unmask' \
+        "$OUT"
+fi
+
 echo "✓ bin/arn gerado (backend: $BACKEND) a partir de backends/$BACKEND/* + src/core.sh"
