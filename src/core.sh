@@ -22,6 +22,16 @@ need_conf() {
     [[ -f "$CONF" ]] || die "Arquivo de configuração não encontrado: $CONF\n   Rode: arn init"
 }
 
+_check_pending_cfg() {
+    [[ -d /etc/portage ]] || return 0
+    local n
+    n="$(find /etc/portage -type f -name '._cfg*' 2>/dev/null | wc -l)"
+    (( n > 0 )) || return 0
+    echo
+    warn "Existem $n arquivo(s) pendente(s) em /etc/portage pra revisar."
+    info "Rode: sudo etc-update   (ou: sudo dispatch-conf)"
+}
+
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/arnyx"
 CACHE_FILE="$CACHE_DIR/installed.cache"
 
@@ -226,6 +236,8 @@ cmd_install() {
             err "'$pkg' não encontrado nem no repo oficial nem no AUR."
         fi
     done
+
+    _check_pending_cfg
 }
 
 cmd_search() {
@@ -437,6 +449,7 @@ cmd_sync() {
 
     _write_lock_from_conf
     _snapshot_generation "sync"
+    _check_pending_cfg
 }
 
 cmd_rebuild() {
@@ -531,6 +544,7 @@ cmd_rebuild() {
     _write_lock_from_conf
     _snapshot_generation "rebuild"
     (( removed_any || (${#to_remove[@]} == 0) )) && ok "Rebuild concluído!" || warn "Rebuild concluído (remoção pulada)."
+    _check_pending_cfg
 }
 
 cmd_upgrade() {
@@ -561,6 +575,7 @@ cmd_upgrade() {
 
     _write_lock_from_conf
     ok "Upgrade concluído!"
+    _check_pending_cfg
 }
 
 cmd_list() {
@@ -684,6 +699,7 @@ cmd_unmask() {
     for pkg in "$@"; do
         pkg_unmask "$pkg"
     done
+    _check_pending_cfg
 }
 
 cmd_edit() {
