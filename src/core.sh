@@ -102,10 +102,13 @@ _add_to_conf() {
     tmp="$(mktemp)"
     awk -v sec="$manager" -v pkg="$pkg" -v cmt="$comment" '
         function emit() { if (cmt != "") print "# " cmt; print pkg }
-        $0 == "["sec"]" { print; in_sec=1; next }
+        $0 == "["sec"]" { print; in_sec=1; found=1; next }
         in_sec && /^\[/ { emit(); in_sec=0 }
         { print }
-        END { if (in_sec) emit() }
+        END {
+            if (in_sec) emit()
+            else if (!found) { print "[" sec "]"; emit() }
+        }
     ' "$CONF" > "$tmp" && mv "$tmp" "$CONF"
 }
 
