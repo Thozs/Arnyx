@@ -292,7 +292,7 @@ for line in difflib.unified_diff(orig, cfg, n=0, lineterm=''):
 
 def extract_pkg(atom_line):
     token = atom_line.strip().split()[0] if atom_line.strip() else ''
-    m = re.match(r'^[=<>~]?\s*[a-zA-Z0-9+_.-]+/([a-zA-Z0-9+_.-]+?)(?:-[0-9].*)?$', token)
+    m = re.match(r'^(?:>=|<=|==|[=<>~])?\s*[a-zA-Z0-9+_.-]+/([a-zA-Z0-9+_.-]+?)(?:-[0-9].*)?\*?$', token)
     return m.group(1) if m else None
 
 chunks, current = [], []
