@@ -1,2 +1,4 @@
 *.conf.local
 *.bak
+
+bin/arn
