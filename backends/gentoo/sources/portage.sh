@@ -27,7 +27,7 @@ portage_install() {
     local pkg="$1"
     local log; log="$(mktemp)"
 
-    sudo emerge --ask=n "$pkg" 2>&1 | tee "$log"
+    sudo emerge --ask=n --update --newuse "$pkg" 2>&1 | tee "$log"
     local status="${PIPESTATUS[0]}"
 
     local masked=0
@@ -44,7 +44,7 @@ portage_install() {
 portage_install_batch() {
     local pkgs=("$@")
     (( ${#pkgs[@]} )) || return 0
-    sudo emerge --ask=n "${pkgs[@]}"
+    sudo emerge --ask=n --update --newuse "${pkgs[@]}"
 }
 
 portage_upgrade() {

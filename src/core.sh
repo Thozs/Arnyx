@@ -221,13 +221,35 @@ _adopt_pkg() {
     fi
 }
 
+_try_upgrade_pkg() {
+    local manager="$1" pkg="$2"
+
+    if ! pkg_installed_now "$pkg"; then
+        info "'$pkg' está no .conf mas não está instalado — instalando..."
+        _install_pkg "$manager" "$pkg" 1 || true
+        return
+    fi
+
+    if pkg_outdated "$manager" "$pkg"; then
+        info "'$pkg' está desatualizado — atualizando..."
+        _install_pkg "$manager" "$pkg" 1 || true
+    else
+        ok "'$pkg' já está no .conf e atualizado."
+    fi
+}
+
 cmd_install() {
     (( $# )) || die "Uso: install <pacote> [pacote2 ...]"
     need_conf
 
+    local pkg
     for pkg in "$@"; do
-        if get_section "pacman" | grep -qx "$pkg" || get_section "yay" | grep -qx "$pkg"; then
-            warn "'$pkg' já está no .conf"
+        if get_section "pacman" | grep -qx "$pkg"; then
+            _try_upgrade_pkg "pacman" "$pkg"
+            continue
+        fi
+        if get_section "yay" | grep -qx "$pkg"; then
+            _try_upgrade_pkg "yay" "$pkg"
             continue
         fi
 
