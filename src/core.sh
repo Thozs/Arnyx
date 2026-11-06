@@ -94,7 +94,8 @@ get_section() {
 _remove_from_conf() {
     local pkg="$1" tmp
     tmp="$(mktemp)"
-    grep -Fxv "$pkg" "$CONF" > "$tmp" && mv "$tmp" "$CONF"
+    grep -Fxv -- "$pkg" "$CONF" > "$tmp" || true
+    mv "$tmp" "$CONF"
 }
 
 _add_to_conf() {
