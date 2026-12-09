@@ -4,3 +4,4 @@
 
 # Artefato gerado por tools/build-arn.sh — não versionar
 bin/arn
+bin/arn-query

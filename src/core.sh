@@ -69,6 +69,7 @@ CACHE_FILE="$CACHE_DIR/installed.cache"
 declare -A INSTALLED_SET=()
 declare -A INSTALLED_VER=()
 declare -A EXPLICIT_SET=()
+declare -A RESOLVED=()   # pkg -> pacman|aur|none|unknown (backend_resolve_batch, opcional)
 
 _installed_cache_valid() {
     [[ -f "$CACHE_FILE" ]] || return 1
@@ -358,7 +359,12 @@ cmd_install() {
     (( $# )) || die "Uso: install <pacote> [pacote2 ...]"
     need_conf
 
-    local pkg new_pac=() new_yay=()
+    # Backends que sabem resolver vários nomes de uma vez (arn-query) preenchem
+    # RESOLVED; sem isso, cada pacote é checado um a um, como antes.
+    RESOLVED=()
+    declare -F backend_resolve_batch >/dev/null && backend_resolve_batch "$@"
+
+    local pkg where new_pac=() new_yay=()
     for pkg in "$@"; do
         if get_section "pacman" | grep -qx -- "$pkg"; then
             _try_upgrade_pkg "pacman" "$pkg"
@@ -369,15 +375,23 @@ cmd_install() {
             continue
         fi
 
-        if primary_available "$pkg"; then
-            info "'$pkg' encontrado no repo oficial → pacman"
-            new_pac+=("$pkg")
-        elif secondary_available "$pkg"; then
-            info "'$pkg' encontrado no AUR → yay"
-            new_yay+=("$pkg")
-        else
-            err "'$pkg' não encontrado nem no repo oficial nem no AUR."
+        where="${RESOLVED[$pkg]:-}"
+        if [[ "$where" != pacman && "$where" != aur && "$where" != none ]]; then
+            if primary_available "$pkg"; then where=pacman
+            elif secondary_available "$pkg"; then where=aur
+            else where=none; fi
         fi
+
+        case "$where" in
+            pacman)
+                info "'$pkg' encontrado no repo oficial → pacman"
+                new_pac+=("$pkg") ;;
+            aur)
+                info "'$pkg' encontrado no AUR → yay"
+                new_yay+=("$pkg") ;;
+            *)
+                err "'$pkg' não encontrado nem no repo oficial nem no AUR." ;;
+        esac
     done
 
     (( ${#new_pac[@]} )) && _install_new_batch "pacman" "${new_pac[@]}"
