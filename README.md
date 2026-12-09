@@ -18,12 +18,14 @@ Você declara o que quer num arquivo. O `arn` garante que o sistema reflita isso
 
 - [O que é](#o-que-é)
 - [Recursos](#recursos)
-- [Instalação](#instalação)
+- [Instalação manual](#instalação-manual)
   - [Instalação rápida (sistema novo/formatado)](#instalação-rápida-sistema-novoformatado)
+- [Dependências](#dependências)
+- [Acelerador opcional (Go)](#acelerador-opcional-go)
 - [Backup automático do config pessoal (fish)](#backup-automático-do-config-pessoal-fish)
 - [Rollback (Generations)](#rollback-generations)
 - [Aliases](#aliases)
-- [Automatização Aliases](#automatização-do-aliases-fish)
+- [Automatização do Aliases (Fish)](#automatização-do-aliases-fish)
 - [Gentoo](#gentoo-beta)
 - [Roadmap](#roadmap)
 - [Por que "Arnyx"?](#por-que-arnyx)
@@ -46,8 +48,12 @@ Sistemas Arch e Gentoo não têm um jeito nativo de dizer *"esse é o conjunto e
 | Comando | O que faz |
 |---|---|
 | `arn install <pkg>` | Detecta a fonte, adiciona ao `.conf` e instala. Se já estiver no `.conf` mas desatualizado, pergunta antes de atualizar. |
+| `arn init` | Cria o arquivo `packages.conf` inicial. |
+| `arn add <pacman&#124;yay> <pkg>` | Adiciona ao `.conf` e instala numa seção específica. |
+| `arn remove <pkg>` | Remove do `.conf` e desinstala. |
 | `arn search <termo>` | Busca no repo oficial + AUR (Arch) / GURU (Gentoo), menu fzf pra instalar direto |
 | `arn manage` | Menu interativo (fzf) mostrando só o que precisa de decisão — pendente ou instalado manualmente |
+| `arn manage --all` | Menu fzf com a lista completa, incluindo pacotes já 100% ok |
 | `arn sync` | Instala o que falta do `.conf` (não remove nada) |
 | `arn rebuild` | Sincronização completa: instala o que falta + remove o que saiu do `.conf` (pede confirmação `[s/N]` antes de remover) |
 | `arn rebuild --dry-run` | Mostra o que seria instalado/removido, sem aplicar nada |
@@ -55,9 +61,13 @@ Sistemas Arch e Gentoo não têm um jeito nativo de dizer *"esse é o conjunto e
 | `arn why` | Por que está instalado: declarado por você ou dependência de quê |
 | `arn list` | Lista tudo com versão e status |
 | `arn upgrade` | Atualiza todos os pacotes (pacman + AUR / Portage) |
+| `arn upgrade pacman` | Atualiza somente repositórios oficiais (Arch) |
+| `arn upgrade yay` | Atualiza somente pacotes AUR (Arch) |
 | `arn unmask <pkg>` | **[Gentoo]** Desmascara pacote específico, extrai as entradas úteis do Portage e grava por pacote em `/etc/portage/` (ver [Gentoo](#gentoo-beta)) |
 | `arn rollback` | Menu fzf com as gerações salvas (snapshots de sync/rebuild) |
 | `arn rollback [N]` | Restaura o .conf da geração N direto |
+| `arn edit` | Abre o `.conf` no `$EDITOR` |
+| `arn aliases install` | Instala os aliases do fish automaticamente |
 
 Por baixo:
 - **Parsing do `.conf` em `awk`/`grep` puro** — sem dependência de linguagem pesada no dia a dia
@@ -106,6 +116,62 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Thozs/Arnyx/main/bootstrap-g
 ```
 
 O `bootstrap-gentoo.sh` instala `dev-vcs/git`, `app-portage/portage-utils` e `app-shells/fzf` via `emerge`, e instala o `arn`. Em ambos os casos, o segundo argumento é **opcional** e aponta pra outro repositório seu com um `packages.conf` — pode ser público ou privado.
+
+---
+
+## Dependências
+
+**Obrigatórias no uso diário:**
+
+| Pacote | Pra quê | Como instalar |
+|---|---|---|
+| `fzf` | Menu interativo de `arn search` e `arn manage` | `arn install fzf` |
+
+**Opcionais:**
+
+| Pacote | Pra quê | Como instalar |
+|---|---|---|
+| `pacman-contrib` | `pactree`, usado pelo `arn why` pra mostrar quem depende de um pacote (Arch) | `arn install pacman-contrib` |
+| `app-portage/portage-utils` | `qlist` e `qdepends` (Gentoo) | `sudo emerge --ask=n app-portage/portage-utils` |
+| `go` | Compilar o acelerador opcional `arn-query` | `arn install go` |
+
+Sem `fzf`, `arn search` e `arn manage` param com mensagem clara pedindo pra instalar. Sem os demais, o `arn` funciona normal, só com menos conforto.
+
+---
+
+## Acelerador opcional (Go)
+
+O `arn` é escrito em Bash; o `arn-query` é a primeira peça em Go, marcando o começo de uma transição gradual pelas operações onde mais compensa. Sem o helper, o `arn` funciona igual — cai no caminho antigo automaticamente.
+
+O helper acelera duas operações caras:
+
+- **`arn-query installed`** — lê `/var/lib/pacman/local` direto, em vez de parsear `pacman -Qi`. Num sistema com ~1100 pacotes, a diferença aparece em cada comando.
+- **`arn-query resolve PKG...`** — descobre onde cada pacote mora (`pacman`/`aur`/`none`) numa chamada só, paralelizando `pacman -Ssq` com a API do AUR.
+
+### Como compilar e instalar
+
+```bash
+bash tools/build-arn-query.sh
+sudo install -Dm755 bin/arn-query /usr/local/bin/arn-query
+```
+
+Pré-requisito: `go` (instale com `arn install go` ou `sudo pacman -S go`).
+
+### Como verificar que o helper está ativo
+
+```bash
+which arn-query
+arn-query installed | wc -l
+arn-query resolve firefox git
+```
+
+### Desinstalar
+
+```bash
+sudo rm /usr/local/bin/arn-query
+```
+
+O `arn` volta a usar o caminho Bash sozinho na próxima invocação.
 
 ---
 
@@ -210,6 +276,8 @@ O backend Gentoo/Portage usa os mesmos comandos do Arch sempre que
 possível: `install`, `remove`, `sync`, `rebuild`, `search`, `list`,
 `diff`, `why`, `upgrade`, `edit`, `rollback` e `aliases install`
 funcionam igual. O que muda é o `unmask`.
+
+Além disso, o repositório tem um arquivo de aliases **específico do Gentoo** em [`aliases/fish/gentoo.fish`](aliases/fish/gentoo.fish) (escrito à mão, não é regenerado pelo `build-aliases.sh`). Ele adiciona `arnunmask` → `arn unmask`. Pra ativar, faça `source` desse arquivo no seu `config.fish` ou copie pra `~/.config/fish/conf.d/arnyx-gentoo.fish`.
 
 ### `arn unmask <pkg>`
 
