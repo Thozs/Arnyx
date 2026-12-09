@@ -313,33 +313,76 @@ _try_upgrade_pkg() {
     fi
 }
 
+# Instala vários pacotes NOVOS de uma fonte numa chamada só (uma única
+# confirmação do pacman/yay em vez de uma por pacote). Grava todos no
+# .conf antes; o que não ficar instalado depois (recusou, falhou) sai do
+# .conf de novo. Sem fallback pacote-a-pacote: se você disse "não" no
+# prompt, não faz sentido perguntar de novo.
+_install_new_batch() {
+    local manager="$1"; shift
+    local pkgs=("$@") pkg
+    (( ${#pkgs[@]} )) || return 0
+
+    for pkg in "${pkgs[@]}"; do
+        get_section "$manager" | grep -qx -- "$pkg" && continue
+        _add_to_conf "$manager" "$pkg"
+        ok "Adicionado '$pkg' à seção [$manager] no .conf"
+    done
+
+    info "Instalando ${#pkgs[@]} pacote(s) via $manager: ${pkgs[*]}"
+    if [[ "$manager" == "pacman" ]]; then
+        pacman_install_batch "${pkgs[@]}" || true
+    else
+        aur_install_batch "${pkgs[@]}" || true
+    fi
+
+    # Uma chamada só pra saber quais ficaram instalados (em vez de um
+    # pacman -Q por pacote).
+    local -A got=()
+    local name
+    while IFS= read -r name; do
+        [[ -n "$name" ]] && got["$name"]=1
+    done < <(LC_ALL=C pacman -Qq "${pkgs[@]}" 2>/dev/null)
+
+    for pkg in "${pkgs[@]}"; do
+        [[ -n "${got[$pkg]:-}" ]] && continue
+        warn "'$pkg' não foi instalado. Removendo do .conf..."
+        _remove_from_conf "$pkg"
+    done
+}
+
 # Não precisa saber se o pacote é do repo oficial ou do AUR —
 # o comando checa nos dois e adiciona no lugar certo sozinho.
+# Pacotes novos são juntados e instalados em lote (1 confirmação por fonte).
 cmd_install() {
     (( $# )) || die "Uso: install <pacote> [pacote2 ...]"
     need_conf
 
-    local pkg
+    local pkg new_pac=() new_yay=()
     for pkg in "$@"; do
-        if get_section "pacman" | grep -qx "$pkg"; then
+        if get_section "pacman" | grep -qx -- "$pkg"; then
             _try_upgrade_pkg "pacman" "$pkg"
             continue
         fi
-        if get_section "yay" | grep -qx "$pkg"; then
+        if get_section "yay" | grep -qx -- "$pkg"; then
             _try_upgrade_pkg "yay" "$pkg"
             continue
         fi
 
         if primary_available "$pkg"; then
             info "'$pkg' encontrado no repo oficial → pacman"
-            cmd_add pacman "$pkg"
+            new_pac+=("$pkg")
         elif secondary_available "$pkg"; then
             info "'$pkg' encontrado no AUR → yay"
-            cmd_add yay "$pkg"
+            new_yay+=("$pkg")
         else
             err "'$pkg' não encontrado nem no repo oficial nem no AUR."
         fi
     done
+
+    (( ${#new_pac[@]} )) && _install_new_batch "pacman" "${new_pac[@]}"
+    (( ${#new_yay[@]} )) && _install_new_batch "yay" "${new_yay[@]}"
+    (( ${#new_pac[@]} + ${#new_yay[@]} )) && _write_lock_from_conf
 
     _check_pending_cfg
 }

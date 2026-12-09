@@ -73,6 +73,7 @@ aur_install() {
     local helper; helper="$(aur_detect_helper)"
     command -v "$helper" >/dev/null 2>&1 || { err "'$helper' não encontrado. Instale o helper AUR antes de continuar."; return 1; }
     local flags; read -ra flags <<< "$(_aur_noninteractive_flags "$helper")"
+    info "AUR pode demorar..."
     "$helper" -S --needed "${flags[@]}" "$1"
 }
 
@@ -82,6 +83,7 @@ aur_install_batch() {
     local pkgs=("$@")
     (( ${#pkgs[@]} )) || return 0
     local flags; read -ra flags <<< "$(_aur_noninteractive_flags "$helper")"
+    info "AUR pode demorar..."
     "$helper" -S --needed "${flags[@]}" "${pkgs[@]}"
 }
 
