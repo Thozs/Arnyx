@@ -2,3 +2,4 @@
 *.bak
 
 bin/arn
+bin/arn-query

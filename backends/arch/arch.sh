@@ -15,6 +15,19 @@ secondary_search()    { aur_search "$@"; }
 secondary_upgrade()   { aur_upgrade "$@"; }
 
 backend_populate_installed() {
+    if command -v arn-query >/dev/null 2>&1; then
+        local _out _n _v _e
+        if _out="$(arn-query installed 2>/dev/null)" && [[ -n "$_out" ]]; then
+            while IFS=$'\t' read -r _n _v _e; do
+                [[ -z "$_n" ]] && continue
+                INSTALLED_SET["$_n"]=1
+                INSTALLED_VER["$_n"]="$_v"
+                [[ "$_e" == 1 ]] && EXPLICIT_SET["$_n"]=1
+            done <<< "$_out"
+            return 0
+        fi
+    fi
+
     local name="" ver="" reason=""
     while IFS= read -r line; do
         case "$line" in
@@ -107,4 +120,13 @@ _install_batch() {
     for pkg in "${pkgs[@]}"; do
         _is_installed "$pkg" || _install_pkg "$manager" "$pkg" || true
     done
+}
+
+backend_resolve_batch() {
+    RESOLVED=()
+    command -v arn-query >/dev/null 2>&1 || return 0
+    local _n _w
+    while IFS=$'\t' read -r _n _w; do
+        [[ -n "$_n" ]] && RESOLVED["$_n"]="$_w"
+    done < <(arn-query resolve "$@" 2>/dev/null)
 }
