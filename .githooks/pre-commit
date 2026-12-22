@@ -10,12 +10,14 @@ fi
 
 echo ":: src/core.sh ou backends/ mudou — validando build-arn.sh..."
 
-if ! ./tools/build-arn.sh; then
-    echo "✗ build-arn.sh falhou — commit abortado." >&2
-    exit 1
-fi
+for backend in gentoo arch; do
+    if ! ./tools/build-arn.sh --backend="$backend"; then
+        echo "✗ build-arn.sh ($backend) falhou — commit abortado." >&2
+        exit 1
+    fi
+done
 
-echo ":: regenerando aliases/ a partir do bin/arn recém-gerado..."
+echo ":: regenerando aliases/ a partir do bin/arn do Arch..."
 
 if ! ./tools/build-aliases.sh; then
     echo "✗ build-aliases.sh falhou — commit abortado." >&2
@@ -23,4 +25,6 @@ if ! ./tools/build-aliases.sh; then
 fi
 
 git add aliases/
+
+./tools/build-arn.sh >/dev/null
 echo "✓ build ok, aliases/ atualizados e incluídos neste commit (bin/arn não é commitado)."

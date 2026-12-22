@@ -43,6 +43,11 @@ _install_batch() {
     local pkgs=("$@")
     (( ${#pkgs[@]} )) || return 0
 
+    if (( ${#pkgs[@]} == 1 )); then
+        _install_pkg "$manager" "${pkgs[0]}" || true
+        return 0
+    fi
+
     if [[ "$manager" == "pacman" ]]; then
         portage_install_batch "${pkgs[@]}" && return 0
     else
@@ -137,6 +142,53 @@ pkg_outdated() {
     grep -q '^\[ebuild' <<< "$out"
 }
 
+_unmask_strip_installed() {
+    awk '
+        /^!!! The following installed packages are masked/ { skip=1; next }
+        skip && (/^- / || /^A copy of the / || /^[[:space:]]*$/) { next }
+        { skip=0; print }
+    '
+}
+
+_unmask_plan_pkgs() {
+    sed -nE 's/^\[(ebuild|binary)[^]]*\][[:space:]]+([^[:space:]]+).*/\2/p' \
+        | sed -E 's/::.*$//; s/-[0-9][0-9A-Za-z._]*(_[a-z]+[0-9]*)*(-r[0-9]+)?(-[0-9]+)?$//' \
+        | sort -u
+}
+
+_unmask_licenses() {
+    local out="$1" line n p atom lic cp
+    local -A seen=()
+    local plan; plan="$(_unmask_plan_pkgs <<< "$out")"
+
+    while IFS= read -r line; do
+        n="$(grep -oP "(?<=A copy of the ')[^']+" <<< "$line")"
+        p="$(grep -oP "(?<=located at ')[^']+" <<< "$line")"
+        [[ -z "$n" || -n "${seen[$n]:-}" ]] && continue
+        seen["$n"]=1
+        printf '%s\t%s\n' "$n" "$p"
+    done < <(grep -oP "A copy of the '[^']+' license is located at '[^']+'\." <<< "$out" | sort -u)
+
+    while IFS=$'\t' read -r atom lic; do
+        [[ -z "$atom" || -z "$lic" ]] && continue
+        cp="$(sed -E 's/^[<>=~!]+//; s/-[0-9][0-9A-Za-z._*]*(_[a-z]+[0-9]*)*(-r[0-9]+)?(-[0-9]+)?$//' <<< "$atom")"
+        grep -qxF "$cp" <<< "$plan" || continue
+        [[ -n "${seen[$lic]:-}" ]] && continue
+        seen["$lic"]=1
+        p="$(compgen -G "/var/db/repos/*/licenses/$lic" 2>/dev/null | head -n1)"
+        printf '%s\t%s\n' "$lic" "$p"
+    done < <(awk '
+        /following license changes are necessary to proceed/ { grab=1; next }
+        grab && /^[[:space:]]*$/ { exit }
+        grab && /^[[:space:]]*#/ { next }
+        grab && /^[[:space:]]*\(/ { next }
+        grab {
+            n = split($0, toks, /[[:space:]]+/)
+            for (i = 2; i <= n; i++) if (toks[i] != "") print toks[1] "\t" toks[i]
+        }
+    ' <<< "$out")
+}
+
 pkg_unmask() {
     local pkg="$1"
 
@@ -154,9 +206,9 @@ pkg_unmask() {
 
     info "Verificando o motivo do mask..."
     local pretend_out
-    pretend_out="$(emerge --pretend --autounmask=y "$pkg" 2>&1)"
+    pretend_out="$(emerge --pretend --autounmask=y "$pkg" 2>&1 | _unmask_strip_installed)"
     local reason
-    reason="$(grep -E 'masked by|keyword changes are necessary|^\[ebuild' <<< "$pretend_out" | head -n 6)"
+    reason="$(grep -E 'masked by|keyword changes are necessary|^\[(ebuild|binary)' <<< "$pretend_out" | head -n 6)"
 
     if [[ -z "$reason" ]]; then
         err "Não consegui determinar o motivo (nome errado ou erro do emerge). Rode manualmente: emerge --pretend --autounmask=y $pkg"
@@ -169,41 +221,12 @@ pkg_unmask() {
 
     local use_autounmask_license=0
     local has_license_issue=0
+    local licenses=()
+    mapfile -t licenses < <(_unmask_licenses "$pretend_out")
+    (( ${#licenses[@]} > 0 )) && has_license_issue=1
     grep -q 'license(s)' <<< "$reason" && has_license_issue=1
-    grep -q 'following license changes are necessary to proceed' <<< "$pretend_out" && has_license_issue=1
 
     if (( has_license_issue )); then
-        local -A seen_lic=()
-        local licenses=()
-
-        local lic_a_lines=() lic_line n p
-        mapfile -t lic_a_lines < <(grep -oP "A copy of the '[^']+' license is located at '[^']+'\." <<< "$pretend_out" | sort -u)
-        for lic_line in "${lic_a_lines[@]}"; do
-            n="$(grep -oP "(?<=A copy of the ')[^']+" <<< "$lic_line")"
-            p="$(grep -oP "(?<=located at ')[^']+" <<< "$lic_line")"
-            [[ -n "${seen_lic[$n]:-}" ]] && continue
-            seen_lic["$n"]=1
-            licenses+=("$n"$'\t'"$p")
-        done
-
-        local lic_b_names=()
-        mapfile -t lic_b_names < <(awk '
-            /following license changes are necessary to proceed/ { grab=1; next }
-            grab && /^[[:space:]]*$/ { exit }
-            grab && /^[[:space:]]*#/ { next }
-            grab && /^[[:space:]]*\(/ { next }
-            grab {
-                n = split($0, toks, /[[:space:]]+/)
-                for (i = 2; i <= n; i++) if (toks[i] != "") print toks[i]
-            }
-        ' <<< "$pretend_out" | sort -u)
-        for n in "${lic_b_names[@]}"; do
-            [[ -n "${seen_lic[$n]:-}" ]] && continue
-            seen_lic["$n"]=1
-            p="$(compgen -G "/var/db/repos/*/licenses/$n" 2>/dev/null | head -n1)"
-            licenses+=("$n"$'\t'"$p")
-        done
-
         if (( ${#licenses[@]} == 0 )); then
             err "'$pkg' precisa de aceite de licença, mas não consegui identificar qual no output do emerge."
             info "Rode manualmente antes de continuar: emerge --pretend --autounmask=y $pkg"
@@ -285,21 +308,18 @@ from pathlib import Path
 
 orig_path = Path(sys.argv[1])
 cfg_path = Path(sys.argv[2])
+mode = sys.argv[3]
 
-raw_orig = orig_path
-if raw_orig.parent == Path("/etc/portage"):
-    config_dir = raw_orig
-    if raw_orig.is_file():
-        legacy_content = raw_orig.read_text()
-        raw_orig.unlink()
-        raw_orig.mkdir(parents=True, exist_ok=True)
-        (raw_orig / "_legacy").write_text(legacy_content)
-    elif not raw_orig.exists():
-        raw_orig.mkdir(parents=True, exist_ok=True)
+top_level = orig_path.parent == Path("/etc/portage")
+is_legacy_file = top_level and orig_path.is_file()
+config_dir = orig_path if top_level else orig_path.parent
+
+if is_legacy_file or (orig_path.is_file() and not top_level):
+    orig = orig_path.read_text().splitlines()
+elif (config_dir / "_legacy").exists():
+    orig = (config_dir / "_legacy").read_text().splitlines()
 else:
-    config_dir = raw_orig.parent
-
-orig = (config_dir / "_legacy").read_text().splitlines() if (config_dir / "_legacy").exists() else []
+    orig = []
 cfg = cfg_path.read_text().splitlines()
 
 added = []
@@ -314,65 +334,82 @@ def extract_pkg(atom_line):
 
 chunks, current = [], []
 for line in added:
-    s = line.strip()
-    if not s:
+    if not line.strip():
         continue
-    if s.startswith('#'):
-        current.append(line)
-    else:
-        current.append(line)
+    current.append(line)
+    if not line.strip().startswith('#'):
         chunks.append(current)
         current = []
 if current:
     chunks.append(current)
 
-if not chunks:
-    print("  (nenhuma linha nova — ._cfg* idêntico ao original)")
-    sys.exit(0)
-
-dir_ = config_dir
-wrote = []
+plan = []
 for chunk in chunks:
     atom = next((l for l in chunk if l.strip() and not l.strip().startswith('#')), None)
-    if not atom:
-        continue
-    pkg = extract_pkg(atom)
+    pkg = extract_pkg(atom) if atom else None
     if not pkg:
         continue
-    target = dir_ / pkg
-    existing = target.read_text().splitlines() if target.exists() else []
+    target = config_dir / pkg
+    existing = target.read_text().splitlines() if target.exists() and not is_legacy_file else []
     to_write = [l for l in chunk if l not in existing]
     if to_write:
-        with target.open('a') as f:
-            for l in to_write:
-                f.write(l + '\n')
-        wrote.append((str(target), to_write))
+        plan.append((target, to_write))
 
-if not wrote:
+if not plan:
     print("  (nada novo pra gravar)")
     sys.exit(0)
 
-print(f"Vai gravar em {dir_}:")
-for path, lines in wrote:
-    print(f"  {Path(path).name}")
+if mode == "apply":
+    if is_legacy_file:
+        content = orig_path.read_text()
+        tmp = orig_path.with_name(orig_path.name + ".arnyx-tmp")
+        orig_path.rename(tmp)
+        try:
+            orig_path.mkdir()
+            (orig_path / "_legacy").write_text(content)
+            tmp.unlink()
+        except Exception:
+            if orig_path.is_dir():
+                for f in orig_path.iterdir():
+                    f.unlink()
+                orig_path.rmdir()
+            tmp.rename(orig_path)
+            raise
+    for target, lines in plan:
+        existing = target.read_text().splitlines() if target.exists() else []
+        with target.open('a') as f:
+            for l in lines:
+                if l not in existing:
+                    f.write(l + '\n')
+
+print(f"{'Gravado' if mode == 'apply' else 'Vai gravar'} em {config_dir}:")
+for target, lines in plan:
+    print(f"  {target.name}")
     for l in lines:
         if not l.strip().startswith('#'):
             print(f"    + {l.strip()}")
+if mode == "plan" and is_legacy_file:
+    print(f"  (o arquivo {orig_path.name} será convertido em diretório; o conteúdo atual vai para _legacy)")
 PYEXTRACT
-                sudo python3 "$py_helper" "$orig" "$cfg"
-                rm -f "$py_helper"
+                sudo python3 "$py_helper" "$orig" "$cfg" plan
 
                 echo
                 local apply_reply
                 read -r -p "$(echo -e "${YELLOW}?${NC} Confirmar? [s/N] ")" apply_reply
                 if [[ "$apply_reply" =~ ^[sS]$ ]]; then
-                    sudo rm -f "$cfg"
-                    applied_files+=("$orig (extraído por pacote)")
-                    ok "Aplicado."
+                    if sudo python3 "$py_helper" "$orig" "$cfg" apply >/dev/null; then
+                        sudo rm -f "$cfg"
+                        applied_files+=("$orig (extraído por pacote)")
+                        ok "Aplicado."
+                    else
+                        skipped_files+=("$orig")
+                        err "Falha ao gravar — o ._cfg* foi mantido, nada foi perdido."
+                    fi
                 else
                     skipped_files+=("$orig")
-                    info "Cancelado — nada foi alterado."
+                    info "Cancelado — nada foi alterado em /etc/portage (o ._cfg* ficou pendente)."
                 fi
+                rm -f "$py_helper"
             done
         fi
 
