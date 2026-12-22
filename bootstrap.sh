@@ -37,9 +37,9 @@ command -v pacman >/dev/null 2>&1 || die "Isso não é um sistema Arch-based (pa
 [[ "$EUID" -ne 0 ]] || die "Não roda isso como root. O script usa sudo só quando precisa."
 
 if [[ -n "$CONFIG_REPO" ]]; then
-    msg="Vai instalar git/base-devel, compilar o yay, instalar o Arnyx, e restaurar seu packages.conf de:\n   $CONFIG_REPO"
+    msg="Vai instalar git/fzf/pacman-contrib/base-devel, compilar o yay, instalar o Arnyx, e restaurar seu packages.conf de:\n   $CONFIG_REPO"
 else
-    msg="Vai instalar git/base-devel, compilar o yay, e instalar o Arnyx com uma configuração vazia (sem restaurar pacotes)."
+    msg="Vai instalar git/fzf/pacman-contrib/base-devel, compilar o yay, e instalar o Arnyx com uma configuração vazia (sem restaurar pacotes)."
 fi
 have_yay=0; have_paru=0
 command -v yay  >/dev/null 2>&1 && have_yay=1
@@ -94,6 +94,8 @@ read -rp "Continuar? [s/N] " confirm
 header "1/4 — Dependências base"
 pkgs=()
 command -v git >/dev/null 2>&1 || pkgs+=(git)
+command -v fzf >/dev/null 2>&1 || pkgs+=(fzf)
+command -v pactree >/dev/null 2>&1 || pkgs+=(pacman-contrib)
 
 case "$AUR_HELPER" in
     yay|paru)

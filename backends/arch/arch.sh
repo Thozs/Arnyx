@@ -13,6 +13,7 @@ primary_upgrade()     { pacman_upgrade "$@"; }
 secondary_available() { aur_available "$@"; }
 secondary_search()    { aur_search "$@"; }
 secondary_upgrade()   { aur_upgrade "$@"; }
+backend_has_secondary() { return 0; }
 
 backend_populate_installed() {
     if command -v arn-query >/dev/null 2>&1; then
@@ -116,10 +117,11 @@ _install_batch() {
     fi
 
     warn "Instalação em lote falhou, tentando pacote a pacote pra achar o culpado..."
-    local pkg
+    local pkg rc=0
     for pkg in "${pkgs[@]}"; do
-        _is_installed "$pkg" || _install_pkg "$manager" "$pkg" || true
+        _is_installed "$pkg" || _install_pkg "$manager" "$pkg" "${BATCH_KEEP:-0}" || rc=1
     done
+    return "$rc"
 }
 
 backend_resolve_batch() {

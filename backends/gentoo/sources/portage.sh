@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Busca via qsearch (portage-utils): rápido, 1 linha por pacote e
+# enxerga mascarados; emerge -s é multi-linha e esconde alguns.
 
 _portage_strip_color() { sed 's/\x1b\[[0-9;]*m//g'; }
 
@@ -48,6 +50,6 @@ portage_install_batch() {
 }
 
 portage_upgrade() {
-    sudo emerge --sync
+    sudo emerge --sync || return
     sudo emerge --ask=n --verbose --update --deep --newuse @world
 }

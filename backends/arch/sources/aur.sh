@@ -49,6 +49,8 @@ aur_search() {
     '
 }
 
+# Pular menus: as flags diferem entre yay e paru (paru não tem
+# --cleanmenu; --skipreview cobre o --diffmenu).
 _aur_noninteractive_flags() {
     if [[ "$1" == "paru" ]]; then
         echo "--skipreview --removemake"

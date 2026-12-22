@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Núcleo do arn: tools/build-arn.sh concatena backend + este arquivo em
+# bin/arn (gerado, não versionado). Editar aqui, nunca no bin/arn.
 
 set -uo pipefail
 
@@ -513,6 +515,7 @@ cmd_remove() {
 
 cmd_sync() {
     need_conf
+    local BATCH_KEEP=1 failed=0
     header "Sync — instalando pacotes pendentes"
     _load_installed_set
 
@@ -535,22 +538,27 @@ cmd_sync() {
     else
         if (( ${#pac_missing[@]} )); then
             info "Instalando via pacman: ${pac_missing[*]}"
-            _install_batch "pacman" "${pac_missing[@]}"
+            _install_batch "pacman" "${pac_missing[@]}" || failed=1
         fi
         if (( ${#yay_missing[@]} )); then
             info "Instalando via yay: ${yay_missing[*]}"
-            _install_batch "yay" "${yay_missing[@]}"
+            _install_batch "yay" "${yay_missing[@]}" || failed=1
         fi
-        ok "Sync concluído!"
+        (( failed )) || ok "Sync concluído!"
     fi
 
     _write_lock_from_conf
     _snapshot_generation "sync"
     _check_pending_cfg
+    if (( failed )); then
+        err "Sync incompleto: algum pacote não foi instalado."
+        return 1
+    fi
 }
 
 cmd_rebuild() {
     need_conf
+    local BATCH_KEEP=1 failed=0
 
     local dry_run=0
     [[ "${1:-}" == "--dry-run" || "${1:-}" == "-n" ]] && dry_run=1
@@ -615,8 +623,8 @@ cmd_rebuild() {
         return
     fi
 
-    (( ${#pac_missing[@]} )) && _install_batch "pacman" "${pac_missing[@]}"
-    (( ${#yay_missing[@]} )) && _install_batch "yay" "${yay_missing[@]}"
+    (( ${#pac_missing[@]} )) && _install_batch "pacman" "${pac_missing[@]}" || failed=1
+    (( ${#yay_missing[@]} )) && _install_batch "yay" "${yay_missing[@]}" || failed=1
 
     _load_installed_set
 
@@ -640,6 +648,11 @@ cmd_rebuild() {
 
     _write_lock_from_conf
     _snapshot_generation "rebuild"
+    if (( failed )); then
+        err "Rebuild incompleto: algum pacote não foi instalado."
+        _check_pending_cfg
+        return 1
+    fi
     (( removed_any || (${#to_remove[@]} == 0) )) && ok "Rebuild concluído!" || warn "Rebuild concluído (remoção pulada)."
     _check_pending_cfg
 }
@@ -653,27 +666,26 @@ cmd_upgrade() {
         pacman|portage)
             header "Upgrade — repositório principal"
             info "Atualizando..."
-            primary_upgrade
-            rc_primary=$?
+            primary_upgrade || rc_primary=$?
             did_primary=1
             ;;
         yay|aur)
+            backend_has_secondary || die "Este sistema não tem fonte secundária."
             header "Upgrade — fonte secundária (AUR/overlay)"
             info "Atualizando fonte secundária..."
-            secondary_upgrade
-            rc_secondary=$?
+            secondary_upgrade || rc_secondary=$?
             did_secondary=1
             ;;
         all)
             header "Upgrade — atualizando todos os pacotes"
             info "Atualizando repositório principal..."
-            primary_upgrade
-            rc_primary=$?
+            primary_upgrade || rc_primary=$?
             did_primary=1
-            info "Atualizando fonte secundária..."
-            secondary_upgrade
-            rc_secondary=$?
-            did_secondary=1
+            if (( rc_primary == 0 )) && backend_has_secondary; then
+                info "Atualizando fonte secundária..."
+                secondary_upgrade || rc_secondary=$?
+                did_secondary=1
+            fi
             ;;
         *)
             die "Uso: upgrade [pacman|yay]"

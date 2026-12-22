@@ -44,8 +44,8 @@ _install_batch() {
     (( ${#pkgs[@]} )) || return 0
 
     if (( ${#pkgs[@]} == 1 )); then
-        _install_pkg "$manager" "${pkgs[0]}" || true
-        return 0
+        _install_pkg "$manager" "${pkgs[0]}" "${BATCH_KEEP:-0}"
+        return
     fi
 
     if [[ "$manager" == "pacman" ]]; then
@@ -56,10 +56,11 @@ _install_batch() {
     fi
 
     warn "Instalação em lote falhou, tentando pacote a pacote pra achar o culpado..."
-    local pkg
+    local pkg rc=0
     for pkg in "${pkgs[@]}"; do
-        pkg_installed_now "$pkg" || _install_pkg "$manager" "$pkg" || true
+        pkg_installed_now "$pkg" || _install_pkg "$manager" "$pkg" "${BATCH_KEEP:-0}" || rc=1
     done
+    return "$rc"
 }
 
 primary_available()   { portage_available "$@"; }
@@ -69,11 +70,25 @@ primary_upgrade()     { portage_upgrade "$@"; }
 secondary_available() { return 1; }
 secondary_search()    { :; }
 secondary_upgrade()   { :; }
+backend_has_secondary() { return 1; }
 aur_detect_helper()   { echo ""; }
 
 backend_foreign_list() { :; }
 
 backend_populate_installed() {
+    if command -v arn-query >/dev/null 2>&1; then
+        local _out _n _v _e
+        if _out="$(arn-query gentoo installed 2>/dev/null)" && [[ -n "$_out" ]]; then
+            while IFS=$'\t' read -r _n _v _e; do
+                [[ -z "$_n" ]] && continue
+                INSTALLED_SET["$_n"]=1
+                INSTALLED_VER["$_n"]="$_v"
+                [[ "$_e" == 1 ]] && EXPLICIT_SET["$_n"]=1
+            done <<< "$_out"
+            return 0
+        fi
+    fi
+
     command -v qlist >/dev/null 2>&1 || { warn "qlist não encontrado (pacote app-portage/portage-utils). Instale: sudo emerge --ask=n app-portage/portage-utils"; return; }
 
     declare -A world_set=()
@@ -100,6 +115,15 @@ backend_populate_installed() {
             EXPLICIT_SET["$name"]=1
         fi
     done < <(qlist -Iv 2>/dev/null)
+}
+
+backend_resolve_batch() {
+    RESOLVED=()
+    command -v arn-query >/dev/null 2>&1 || return 0
+    local _n _w
+    while IFS=$'\t' read -r _n _w; do
+        [[ -n "$_n" ]] && RESOLVED["$_n"]="$_w"
+    done < <(arn-query gentoo resolve "$@" 2>/dev/null)
 }
 
 pkg_installed_now() {
@@ -226,6 +250,8 @@ pkg_unmask() {
     (( ${#licenses[@]} > 0 )) && has_license_issue=1
     grep -q 'license(s)' <<< "$reason" && has_license_issue=1
 
+    # Licença tem gate próprio: texto completo na tela e confirmação
+    # separada antes de qualquer --autounmask-license.
     if (( has_license_issue )); then
         if (( ${#licenses[@]} == 0 )); then
             err "'$pkg' precisa de aceite de licença, mas não consegui identificar qual no output do emerge."

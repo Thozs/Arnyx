@@ -147,6 +147,7 @@ O helper acelera duas operações caras:
 
 - **`arn-query installed`** — lê `/var/lib/pacman/local` direto, em vez de parsear `pacman -Qi`. Num sistema com ~1100 pacotes, a diferença aparece em cada comando.
 - **`arn-query resolve PKG...`** — descobre onde cada pacote mora (`pacman`/`aur`/`none`) numa chamada só, paralelizando `pacman -Ssq` com a API do AUR.
+- **Gentoo** — `arn-query gentoo installed|resolve` faz o mesmo lendo `/var/db/pkg`, o arquivo `world` e os repositórios em `/var/db/repos`.
 
 ### Como compilar e instalar
 
@@ -214,7 +215,7 @@ As gerações ficam em `~/.local/state/arnyx/generations/`, com as 20 mais recen
 ## Aliases
 
 Os aliases (`arni`, `arns`, `arnr`, etc.) ficam documentados na seção `ALIASES FISH`
-dentro do próprio [`bin/arn`](bin/arn) (função `usage()`) — é a fonte única da verdade.
+dentro do próprio [`src/core.sh`](src/core.sh) (função `usage()`) — é a fonte única da verdade.
 
 Arquivos prontos pra copiar, gerados automaticamente a partir dali:
 
