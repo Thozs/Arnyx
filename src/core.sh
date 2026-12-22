@@ -24,6 +24,7 @@ backend_check_available || die "$(backend_unavailable_msg)"
 
 need_conf() {
     [[ -f "$CONF" ]] || die "Arquivo de configuração não encontrado: $CONF\n   Rode: arn init"
+    if declare -F backend_migrate >/dev/null; then backend_migrate; fi
 }
 
 _check_pending_cfg() {
@@ -39,7 +40,7 @@ _check_pending_cfg() {
 }
 
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/arnyx"
-CACHE_FILE="$CACHE_DIR/installed.cache"
+CACHE_FILE="$CACHE_DIR/${CACHE_NAME:-installed.cache}"
 
 declare -A INSTALLED_SET=()
 declare -A INSTALLED_VER=()
@@ -90,6 +91,7 @@ _is_installed() { [[ -n "${INSTALLED_SET[$1]:-}" ]]; }
 
 get_section() {
     local section="$1"
+    if declare -F backend_get_section >/dev/null; then backend_get_section "$section"; return; fi
     awk -v sec="$section" '
         /^\[/ { in_sec = ($0 == "["sec"]") ; next }
         in_sec && /^[^#[:space:]]/ { print $1 }
@@ -103,8 +105,18 @@ _remove_from_conf() {
     mv "$tmp" "$CONF"
 }
 
+_conf_section() {
+    if declare -F backend_conf_section >/dev/null; then backend_conf_section "$2"; else echo "$1"; fi
+}
+
+_canon_args() {
+    CANON_ARGS=("$@")
+    if declare -F backend_canon_args >/dev/null; then backend_canon_args "$@"; fi
+}
+
 _add_to_conf() {
     local manager="$1" pkg="$2" comment="${3:-}" tmp
+    manager="$(_conf_section "$manager" "$pkg")"
     tmp="$(mktemp)"
     awk -v sec="$manager" -v pkg="$pkg" -v cmt="$comment" '
         function emit() { if (cmt != "") print "# " cmt; print pkg }
@@ -146,6 +158,8 @@ cmd_add() {
         || die "Uso: add <pacman|yay> <pacote> [pacote2 ...]"
     (( $# )) || die "Informe ao menos um pacote."
     need_conf
+    _canon_args "$@"
+    set -- "${CANON_ARGS[@]}"
 
     for pkg in "$@"; do
         if get_section "$manager" | grep -qx "$pkg"; then
@@ -154,7 +168,7 @@ cmd_add() {
         fi
 
         _add_to_conf "$manager" "$pkg"
-        ok "Adicionado '$pkg' à seção [$manager] no .conf"
+        ok "Adicionado '$pkg' à seção [$(_conf_section "$manager" "$pkg")] no .conf"
 
         info "Instalando $pkg..."
         _install_pkg "$manager" "$pkg" || true
@@ -198,7 +212,7 @@ _adopt_pkg() {
     local resolved
     if resolved=$(_resolve_pkg_name "$manager" "$pkg"); then
         _add_to_conf "$manager" "$resolved"
-        ok "Adotado '$resolved' na seção [$manager] (já estava instalado, sem reinstalar)"
+        ok "Adotado '$resolved' na seção [$(_conf_section "$manager" "$resolved")] (já estava instalado, sem reinstalar)"
         return
     fi
 
@@ -261,7 +275,7 @@ _install_new_batch() {
     for pkg in "${pkgs[@]}"; do
         get_section "$manager" | grep -qx -- "$pkg" && continue
         _add_to_conf "$manager" "$pkg"
-        ok "Adicionado '$pkg' à seção [$manager] no .conf"
+        ok "Adicionado '$pkg' à seção [$(_conf_section "$manager" "$pkg")] no .conf"
     done
 
     info "Instalando ${#pkgs[@]} pacote(s) via $manager: ${pkgs[*]}"
@@ -296,6 +310,8 @@ _install_new_batch() {
 cmd_install() {
     (( $# )) || die "Uso: install <pacote> [pacote2 ...]"
     need_conf
+    _canon_args "$@"
+    set -- "${CANON_ARGS[@]}"
 
     RESOLVED=()
     declare -F backend_resolve_batch >/dev/null && backend_resolve_batch "$@"
@@ -320,7 +336,9 @@ cmd_install() {
 
         case "$where" in
             pacman)
-                info "'$pkg' encontrado no repo oficial → pacman"
+                local sec; sec="$(_conf_section pacman "$pkg")"
+                if [[ "$sec" == pacman ]]; then info "'$pkg' encontrado no repo oficial → pacman"
+                else info "'$pkg' encontrado no overlay → $sec"; fi
                 new_pac+=("$pkg") ;;
             aur)
                 info "'$pkg' encontrado no AUR → yay"
@@ -481,6 +499,8 @@ cmd_manage() {
 cmd_remove() {
     (( $# )) || die "Uso: remove <pacote> [pacote2 ...]"
     need_conf
+    _canon_args "$@"
+    set -- "${CANON_ARGS[@]}"
 
     local pkg
     for pkg in "$@"; do
@@ -500,7 +520,7 @@ cmd_remove() {
         fi
 
         _remove_from_conf "$pkg"
-        ok "Removido '$pkg' do .conf [$found_in]"
+        ok "Removido '$pkg' do .conf [$(_conf_section "$found_in" "$pkg")]"
 
         if pkg_installed_now "$pkg"; then
             info "Desinstalando $pkg e dependências órfãs..."
@@ -517,6 +537,7 @@ cmd_sync() {
     need_conf
     local BATCH_KEEP=1 NO_ASK=1 failed=0
     header "Sync — instalando pacotes pendentes"
+    if declare -F backend_presync >/dev/null; then backend_presync; fi
     _load_installed_set
 
     local pac_declared=() yay_declared=()
@@ -623,6 +644,8 @@ cmd_rebuild() {
         return
     fi
 
+    if declare -F backend_presync >/dev/null; then backend_presync; fi
+
     if (( ${#pac_missing[@]} )); then
         _install_batch "pacman" "${pac_missing[@]}" || failed=1
     fi
@@ -722,6 +745,8 @@ cmd_list() {
     header "Pacotes declarados em $CONF"
     _load_installed_set
 
+    if declare -F backend_list >/dev/null; then backend_list; return; fi
+
     echo -e "\n${BOLD}[pacman]${NC}"
     local pac=()
     mapfile -t pac < <(get_section "pacman") || true
@@ -793,7 +818,8 @@ cmd_diff() {
 
 cmd_why() {
     (( $# == 1 )) || die "Uso: why <pacote>"
-    local pkg="$1"
+    _canon_args "$1"
+    local pkg="${CANON_ARGS[0]:-$1}"
 
     pkg_installed_now "$pkg" || die "'$pkg' não está instalado."
 
@@ -1154,6 +1180,7 @@ ${BOLD}COMANDOS${NC}
   unmask <pkg> [pkg2...]  [Gentoo] Desmascara pacote(s) específico(s) e registra o motivo (não tem alias na tabela comum — veja aliases/fish/gentoo.fish)
   rollback                Menu fzf com as gerações salvas (snapshots de sync/rebuild)
   rollback <N>            Restaura o .conf da geração N direto
+  comp save|apply         [Gentoo] Salva/aplica USE, keywords, licenças e flags no comp.conf
   aliases install         Instala os aliases automaticamente (fish, via conf.d)
 
 ${BOLD}ALIASES FISH${NC}
@@ -1201,6 +1228,7 @@ case "${1:-help}" in
     unmask)  shift; cmd_unmask "$@" ;;
     rollback) shift; cmd_rollback "$@" ;;
     aliases) shift; cmd_aliases "$@" ;;
+    comp)    shift; declare -F cmd_comp >/dev/null || die "Disponível só no Gentoo."; cmd_comp "$@" ;;
     version|-v|--version) echo "arn $VERSION"; exit 0 ;;
     help|-h|--help) usage ;;
     *) err "Comando desconhecido: $1"; usage; exit 1 ;;

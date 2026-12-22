@@ -74,7 +74,9 @@ _install_batch() {
     return "$rc"
 }
 
-primary_available()   { portage_available "$@"; }
+primary_available() {
+    if [[ "$1" == */* ]]; then compgen -G "$PORTAGE_REPOS/*/$1/*.ebuild" >/dev/null; else portage_available "$1"; fi
+}
 primary_search()      { portage_search "$@"; }
 primary_upgrade()     { portage_upgrade "$@"; }
 
@@ -89,7 +91,7 @@ backend_foreign_list() { :; }
 backend_populate_installed() {
     if command -v arn-query >/dev/null 2>&1; then
         local _out _n _v _e
-        if _out="$(arn-query gentoo installed 2>/dev/null)" && [[ -n "$_out" ]]; then
+        if _out="$(arn-query gentoo installed 2>/dev/null)" && [[ "$_out" == */* ]]; then
             while IFS=$'\t' read -r _n _v _e; do
                 [[ -z "$_n" ]] && continue
                 INSTALLED_SET["$_n"]=1
@@ -110,31 +112,16 @@ backend_populate_installed() {
         done < /var/lib/portage/world
     fi
 
-    local line cat_pkg ver name
+    local line cat_pkg
     while IFS= read -r line; do
-        [[ -z "$line" ]] && continue
-        if [[ "$line" =~ ^(.+)-([0-9][0-9A-Za-z_.]*(-r[0-9]+)?)$ ]]; then
-            cat_pkg="${BASH_REMATCH[1]}"
-            ver="${BASH_REMATCH[2]}"
-        else
-            continue
-        fi
-        name="${cat_pkg#*/}"
-        INSTALLED_SET["$name"]=1
-        INSTALLED_VER["$name"]="$ver"
-        if [[ -n "${world_set[$cat_pkg]:-}" || -n "${world_set[$name]:-}" ]]; then
-            EXPLICIT_SET["$name"]=1
+        [[ "$line" =~ $PF_RE ]] || continue
+        cat_pkg="${BASH_REMATCH[1]}"
+        INSTALLED_SET["$cat_pkg"]=1
+        INSTALLED_VER["$cat_pkg"]="${BASH_REMATCH[2]}"
+        if [[ -n "${world_set[$cat_pkg]:-}" || -n "${world_set[${cat_pkg#*/}]:-}" ]]; then
+            EXPLICIT_SET["$cat_pkg"]=1
         fi
     done < <(qlist -Iv 2>/dev/null)
-}
-
-backend_resolve_batch() {
-    RESOLVED=()
-    command -v arn-query >/dev/null 2>&1 || return 0
-    local _n _w
-    while IFS=$'\t' read -r _n _w; do
-        [[ -n "$_n" ]] && RESOLVED["$_n"]="$_w"
-    done < <(arn-query gentoo resolve "$@" 2>/dev/null)
 }
 
 pkg_installed_now() {
@@ -465,6 +452,7 @@ PYEXTRACT
             printf '\n'
         } >> "$UNMASK_LOG"
         info "Registrado em: $UNMASK_LOG"
+        [[ -f "$CONF" ]] && _comp_save 1
 
         if (( ${#skipped_files[@]} > 0 )); then
             warn "${#skipped_files[@]} arquivo(s) ficaram pendentes — rode 'sudo etc-update' (ou dispatch-conf) pra resolvê-los."

@@ -26,7 +26,7 @@ func TestGentooInstalled(t *testing.T) {
 	if err := gentooInstalled(&out, filepath.Join(d, "db"), filepath.Join(d, "world")); err != nil {
 		t.Fatal(err)
 	}
-	want := "foo-bar\t1.2.3_p4-r1\t1\ngtk+\t3.24.0\t0\n"
+	want := "app-misc/foo-bar\t1.2.3_p4-r1\t1\nx11-libs/gtk+\t3.24.0\t0\n"
 	if out.String() != want {
 		t.Fatalf("got %q", out.String())
 	}
