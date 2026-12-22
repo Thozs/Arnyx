@@ -35,6 +35,7 @@ case "$BACKEND" in
     gentoo)
         GLUE_FILES=(
             "$REPO_ROOT/backends/gentoo/gentoo.sh"
+            "$REPO_ROOT/backends/gentoo/conf.sh"
             "$REPO_ROOT/backends/gentoo/sources/portage.sh"
         )
         ;;

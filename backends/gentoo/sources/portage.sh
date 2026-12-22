@@ -18,7 +18,7 @@ portage_search() {
     command -v qsearch >/dev/null 2>&1 || return 0
     qsearch "$term" 2>/dev/null | _portage_strip_color | awk -F': ' -v mgr="pacman" '
         NF>=2 {
-            n=$1; sub(/.*\//, "", n)
+            n=$1
             desc=$0; sub(/^[^:]*: /, "", desc)
             printf "%s\t%s\t%s\n", mgr, n, desc
         }

@@ -64,7 +64,7 @@ func gentooInstalled(w io.Writer, db, worldPath string) error {
 		if world[cat+"/"+m[1]] || world[m[1]] {
 			exp = 1
 		}
-		fmt.Fprintf(bw, "%s\t%s\t%d\n", m[1], m[2], exp)
+		fmt.Fprintf(bw, "%s/%s\t%s\t%d\n", cat, m[1], m[2], exp)
 		count++
 	}
 	if count == 0 {
