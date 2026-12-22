@@ -623,8 +623,12 @@ cmd_rebuild() {
         return
     fi
 
-    (( ${#pac_missing[@]} )) && _install_batch "pacman" "${pac_missing[@]}" || failed=1
-    (( ${#yay_missing[@]} )) && _install_batch "yay" "${yay_missing[@]}" || failed=1
+    if (( ${#pac_missing[@]} )); then
+        _install_batch "pacman" "${pac_missing[@]}" || failed=1
+    fi
+    if (( ${#yay_missing[@]} )); then
+        _install_batch "yay" "${yay_missing[@]}" || failed=1
+    fi
 
     _load_installed_set
 
