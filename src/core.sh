@@ -263,23 +263,32 @@ _install_new_batch() {
     done
 
     info "Instalando ${#pkgs[@]} pacote(s) via $manager: ${pkgs[*]}"
-    if [[ "$manager" == "pacman" ]]; then
-        pacman_install_batch "${pkgs[@]}" || true
+    if declare -F pacman_install_batch >/dev/null; then
+        if [[ "$manager" == "pacman" ]]; then
+            pacman_install_batch "${pkgs[@]}" || true
+        else
+            aur_install_batch "${pkgs[@]}" || true
+        fi
+
+        local -A got=()
+        local name
+        while IFS= read -r name; do
+            [[ -n "$name" ]] && got["$name"]=1
+        done < <(LC_ALL=C pacman -Qq "${pkgs[@]}" 2>/dev/null)
+
+        for pkg in "${pkgs[@]}"; do
+            [[ -n "${got[$pkg]:-}" ]] && continue
+            warn "'$pkg' não foi instalado. Removendo do .conf..."
+            _remove_from_conf "$pkg"
+        done
     else
-        aur_install_batch "${pkgs[@]}" || true
+        _install_batch "$manager" "${pkgs[@]}" || true
+        for pkg in "${pkgs[@]}"; do
+            pkg_installed_now "$pkg" && continue
+            warn "'$pkg' não foi instalado. Removendo do .conf..."
+            _remove_from_conf "$pkg"
+        done
     fi
-
-    local -A got=()
-    local name
-    while IFS= read -r name; do
-        [[ -n "$name" ]] && got["$name"]=1
-    done < <(LC_ALL=C pacman -Qq "${pkgs[@]}" 2>/dev/null)
-
-    for pkg in "${pkgs[@]}"; do
-        [[ -n "${got[$pkg]:-}" ]] && continue
-        warn "'$pkg' não foi instalado. Removendo do .conf..."
-        _remove_from_conf "$pkg"
-    done
 }
 
 cmd_install() {
