@@ -372,7 +372,7 @@ cmd_search() {
         [[ -z "$name" ]] && continue
         status="---"
         _is_installed "$name" && status="ok"
-        lines+=("$(printf '%-7s %-4s %-30s %s' "$manager" "$status" "$name" "$desc")")
+        lines+=("$(printf '%-7s %-4s %-30s %s' "$(_conf_section "$manager" "$name")" "$status" "$name" "$desc")")
     done <<< "$results"
 
     (( ${#lines[@]} )) || { warn "Nada encontrado pra '$term'."; return; }
@@ -424,16 +424,16 @@ cmd_manage() {
     local pkg
     for pkg in "${!declared_set[@]}"; do
         if _is_installed "$pkg"; then
-            (( show_all )) && lines+=("$(printf '%-11s %-7s %s' 'gerenciado' "${declared_manager[$pkg]}" "$pkg")")
+            (( show_all )) && lines+=("$(printf '%-11s %-7s %s' 'gerenciado' "$(_conf_section "${declared_manager[$pkg]}" "$pkg")" "$pkg")")
         else
-            lines+=("$(printf '%-11s %-7s %s' 'pendente' "${declared_manager[$pkg]}" "$pkg")")
+            lines+=("$(printf '%-11s %-7s %s' 'pendente' "$(_conf_section "${declared_manager[$pkg]}" "$pkg")" "$pkg")")
         fi
     done
     for pkg in "${!EXPLICIT_SET[@]}"; do
         [[ -n "${declared_set[$pkg]:-}" ]] && continue
         local src="pacman"
         [[ -n "${foreign_set[$pkg]:-}" ]] && src="yay"
-        lines+=("$(printf '%-11s %-7s %s' 'manual' "$src" "$pkg")")
+        lines+=("$(printf '%-11s %-7s %s' 'manual' "$(_conf_section "$src" "$pkg")" "$pkg")")
     done
 
     if (( ${#lines[@]} == 0 )); then
@@ -481,6 +481,7 @@ cmd_manage() {
                 [[ -z "$line" ]] && continue
                 if [[ "$line" == manual* ]]; then
                     src=$(awk '{print $2}' <<< "$line")
+                    [[ "$src" == "yay" ]] || src="pacman"
                     pkg=$(awk '{print $NF}' <<< "$line")
                     _adopt_pkg "$src" "$pkg"
                     adopted_any=1
@@ -826,12 +827,14 @@ cmd_why() {
     header "Why — $pkg"
 
     if get_section "pacman" | grep -qx "$pkg"; then
-        ok "Declarado no .conf, seção [pacman] — você escolheu instalar."
+        ok "Declarado no .conf, seção [$(_conf_section pacman "$pkg")] — você escolheu instalar."
     elif get_section "yay" | grep -qx "$pkg"; then
         ok "Declarado no .conf, seção [yay] — você escolheu instalar."
     else
         warn "NÃO está no .conf do Arnyx (instalado manualmente ou como dependência solta)."
     fi
+
+    if declare -F backend_conf_section >/dev/null; then echo -e "\n${BOLD}Repositório:${NC} $(pkg_repo "$pkg")"; fi
 
     local reason
     reason="$(pkg_install_reason "$pkg")"
