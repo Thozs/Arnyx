@@ -62,6 +62,8 @@ mkdir -p "$(dirname "$OUT")"
 chmod +x "$OUT"
 
 if [[ "$BACKEND" == "gentoo" ]]; then
+    # No core, "pacman" é só o rótulo da fonte primária (sem chamada ao
+    # binário): a troca por "portage" e a limpeza do AUR são textuais.
     sed -i 's/\bpacman\b/portage/g' "$OUT"
 
     sed -i \
@@ -83,6 +85,8 @@ if [[ "$BACKEND" == "gentoo" ]]; then
         -e '/upgrade yay .*Atualiza somente pacotes AUR/d' \
         "$OUT"
 
+    # Remove o bloco "[yay / AUR]" do list: 11 linhas, do cabeçalho ao
+    # fim do loop. Se o bloco mudar de tamanho, ajustar o skip.
     awk '
         /\[yay \/ AUR\]/ { skip=11 }
         skip>0 { skip--; next }
