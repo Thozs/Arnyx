@@ -515,7 +515,7 @@ cmd_remove() {
 
 cmd_sync() {
     need_conf
-    local BATCH_KEEP=1 failed=0
+    local BATCH_KEEP=1 NO_ASK=1 failed=0
     header "Sync — instalando pacotes pendentes"
     _load_installed_set
 
@@ -558,7 +558,7 @@ cmd_sync() {
 
 cmd_rebuild() {
     need_conf
-    local BATCH_KEEP=1 failed=0
+    local BATCH_KEEP=1 NO_ASK=1 failed=0
 
     local dry_run=0
     [[ "${1:-}" == "--dry-run" || "${1:-}" == "-n" ]] && dry_run=1
@@ -697,6 +697,12 @@ cmd_upgrade() {
     esac
 
     _write_lock_from_conf
+
+    if (( rc_primary == 130 || rc_secondary == 130 )); then
+        warn "Upgrade cancelado ou interrompido."
+        _check_pending_cfg
+        return 130
+    fi
 
     if (( rc_primary != 0 || rc_secondary != 0 )); then
         (( did_primary && rc_primary != 0 )) && \

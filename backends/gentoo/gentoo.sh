@@ -18,6 +18,11 @@ _install_pkg() {
             info "Rode: arn unmask $pkg"
             return 1
         fi
+        if (( rc == 4 )); then
+            info "Instalação de '$pkg' cancelada."
+            (( keep_on_fail )) || _remove_from_conf "$pkg"
+            return 1
+        fi
         if (( rc == 3 )); then
             warn "Build de '$pkg' interrompido (Ctrl+C) — mantido no .conf."
             return 1
@@ -49,7 +54,13 @@ _install_batch() {
     fi
 
     if [[ "$manager" == "pacman" ]]; then
-        portage_install_batch "${pkgs[@]}" && return 0
+        local batch_rc=0
+        portage_install_batch "${pkgs[@]}" || batch_rc=$?
+        (( batch_rc == 0 )) && return 0
+        if (( batch_rc == 130 )); then
+            info "Instalação cancelada ou interrompida."
+            return 1
+        fi
     else
         warn "Seção '[$manager]' não é suportada no backend Gentoo. Pulando: ${pkgs[*]}"
         return 0
