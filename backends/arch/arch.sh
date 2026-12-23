@@ -110,13 +110,21 @@ _install_batch() {
     local pkgs=("$@")
     (( ${#pkgs[@]} )) || return 0
 
+    local batch_rc=0
     if [[ "$manager" == "pacman" ]]; then
-        pacman_install_batch "${pkgs[@]}" && return 0
+        pacman_install_batch "${pkgs[@]}" || batch_rc=$?
     else
-        aur_install_batch "${pkgs[@]}" && return 0
+        aur_install_batch "${pkgs[@]}" || batch_rc=$?
+    fi
+    (( batch_rc == 0 )) && return 0
+    if (( batch_rc == 130 )); then
+        info "Instalação cancelada ou interrompida."
+        return 1
     fi
 
-    warn "Instalação em lote falhou, tentando pacote a pacote pra achar o culpado..."
+    local reply=""
+    read -r -p "$(echo -e "${YELLOW}?${NC} Lote não concluído. Tentar um por um? [s/N] ")" reply
+    [[ "$reply" =~ ^[sS]$ ]] || { info "Instalação cancelada."; return 1; }
     local pkg rc=0
     for pkg in "${pkgs[@]}"; do
         _is_installed "$pkg" || _install_pkg "$manager" "$pkg" "${BATCH_KEEP:-0}" || rc=1

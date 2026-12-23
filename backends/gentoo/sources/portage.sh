@@ -19,6 +19,8 @@ portage_search() {
     qsearch "$term" 2>/dev/null | _portage_strip_color | awk -F': ' -v mgr="pacman" '
         NF>=2 {
             n=$1
+            sub(/::.*$/, "", n)
+            if (seen[n]++) next
             desc=$0; sub(/^[^:]*: /, "", desc)
             printf "%s\t%s\t%s\n", mgr, n, desc
         }
@@ -58,5 +60,5 @@ portage_install_batch() {
 
 portage_upgrade() {
     sudo emerge --sync || return
-    sudo emerge --ask --autounmask-write=n --verbose --update --deep --newuse @world
+    sudo emerge "$(_portage_ask)" --autounmask-write=n --verbose --update --deep --newuse @world
 }

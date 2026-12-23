@@ -24,7 +24,14 @@ backend_check_available || die "$(backend_unavailable_msg)"
 
 need_conf() {
     [[ -f "$CONF" ]] || die "Arquivo de configuração não encontrado: $CONF\n   Rode: arn init"
+}
+
+_migrate() {
     if declare -F backend_migrate >/dev/null; then backend_migrate; fi
+}
+
+_migrate_hint() {
+    if declare -F backend_migrate_hint >/dev/null; then backend_migrate_hint; fi
 }
 
 _check_pending_cfg() {
@@ -158,6 +165,7 @@ cmd_add() {
         || die "Uso: add <pacman|yay> <pacote> [pacote2 ...]"
     (( $# )) || die "Informe ao menos um pacote."
     need_conf
+    _migrate
     _canon_args "$@"
     set -- "${CANON_ARGS[@]}"
 
@@ -310,6 +318,7 @@ _install_new_batch() {
 cmd_install() {
     (( $# )) || die "Uso: install <pacote> [pacote2 ...]"
     need_conf
+    _migrate
     _canon_args "$@"
     set -- "${CANON_ARGS[@]}"
 
@@ -396,6 +405,7 @@ cmd_search() {
 
 cmd_manage() {
     need_conf
+    _migrate
     command -v fzf >/dev/null 2>&1 || die "fzf não encontrado. Instale com: arn install fzf"
 
     local show_all=0
@@ -500,6 +510,7 @@ cmd_manage() {
 cmd_remove() {
     (( $# )) || die "Uso: remove <pacote> [pacote2 ...]"
     need_conf
+    _migrate
     _canon_args "$@"
     set -- "${CANON_ARGS[@]}"
 
@@ -536,6 +547,7 @@ cmd_remove() {
 
 cmd_sync() {
     need_conf
+    _migrate
     local BATCH_KEEP=1 NO_ASK=1 failed=0
     header "Sync — instalando pacotes pendentes"
     if declare -F backend_presync >/dev/null; then backend_presync; fi
@@ -584,6 +596,8 @@ cmd_rebuild() {
 
     local dry_run=0
     [[ "${1:-}" == "--dry-run" || "${1:-}" == "-n" ]] && dry_run=1
+
+    if (( dry_run )); then _migrate_hint; else _migrate; fi
 
     header "Rebuild — sincronização completa$( (( dry_run )) && echo ' (dry-run)' )"
     _load_installed_set
@@ -743,6 +757,7 @@ cmd_upgrade() {
 
 cmd_list() {
     need_conf
+    _migrate_hint
     header "Pacotes declarados em $CONF"
     _load_installed_set
 
@@ -776,6 +791,7 @@ cmd_list() {
 
 cmd_diff() {
     need_conf
+    _migrate_hint
     header "Diff — declarado vs instalado"
     _load_installed_set
 
@@ -1184,6 +1200,7 @@ ${BOLD}COMANDOS${NC}
   rollback                Menu fzf com as gerações salvas (snapshots de sync/rebuild)
   rollback <N>            Restaura o .conf da geração N direto
   comp save|apply         [Gentoo] Salva/aplica USE, keywords, licenças e flags no comp.conf
+  comp migrate            [Gentoo] Converte nomes antigos do .conf para categoria/nome
   aliases install         Instala os aliases automaticamente (fish, via conf.d)
 
 ${BOLD}ALIASES FISH${NC}

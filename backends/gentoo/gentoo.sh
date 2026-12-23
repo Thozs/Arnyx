@@ -74,6 +74,16 @@ _install_batch() {
     return "$rc"
 }
 
+backend_resolve_batch() {
+    RESOLVED=()
+    command -v arn-query >/dev/null 2>&1 || return 0
+    local _out _n _w
+    _out="$(arn-query gentoo resolve "$@" 2>/dev/null)" || return 0
+    while IFS=$'\t' read -r _n _w; do
+        [[ -n "$_n" ]] && RESOLVED["$_n"]="$_w"
+    done <<< "$_out"
+}
+
 primary_available() {
     if [[ "$1" == */* ]]; then compgen -G "$PORTAGE_REPOS/*/$1/*.ebuild" >/dev/null; else portage_available "$1"; fi
 }
@@ -105,11 +115,13 @@ backend_populate_installed() {
     command -v qlist >/dev/null 2>&1 || { warn "qlist não encontrado (pacote app-portage/portage-utils). Instale: sudo emerge --ask=n app-portage/portage-utils"; return; }
 
     declare -A world_set=()
-    if [[ -f /var/lib/portage/world ]]; then
+    local world="${ARN_PORTAGE_WORLD:-/var/lib/portage/world}"
+    if [[ -f "$world" ]]; then
         local w
         while IFS= read -r w; do
+            w="${w%%:*}"
             [[ -n "$w" && "$w" != \#* ]] && world_set["$w"]=1
-        done < /var/lib/portage/world
+        done < "$world"
     fi
 
     local line cat_pkg
@@ -135,10 +147,10 @@ pkg_remove_force() { sudo emerge --ask=n --quiet --depclean "$1"; }
 pkg_install_reason() {
     local pkg="$1"
     if awk -v p="$pkg" '
-        { n=split($0,a,"/"); last=a[n]
+        { sub(/:.*/, ""); n=split($0,a,"/"); last=a[n]
           if ($0==p || last==p) { found=1; exit } }
         END { exit !found }
-    ' /var/lib/portage/world 2>/dev/null; then
+    ' "${ARN_PORTAGE_WORLD:-/var/lib/portage/world}" 2>/dev/null; then
         echo "Explicitly installed"
     else
         echo "Installed as a dependency"
@@ -197,7 +209,7 @@ _unmask_licenses() {
         grep -qxF "$cp" <<< "$plan" || continue
         [[ -n "${seen[$lic]:-}" ]] && continue
         seen["$lic"]=1
-        p="$(compgen -G "/var/db/repos/*/licenses/$lic" 2>/dev/null | head -n1)"
+        p="$(_license_path "$lic")"
         printf '%s\t%s\n' "$lic" "$p"
     done < <(awk '
         /following license changes are necessary to proceed/ { grab=1; next }

@@ -176,6 +176,21 @@ O `arn` volta a usar o caminho Bash sozinho na próxima invocação.
 
 ---
 
+## Detalhes do Gentoo
+
+- Nomes antigos sem categoria não são convertidos sozinhos em comandos de leitura. `install`, `add`, `remove`, `sync`, `rebuild` e `manage` perguntam uma vez; `arn comp migrate` converte quando você quiser.
+- `arn comp apply` mostra o texto de cada licença e pede aceite uma a uma. Grupos (`@...`), curingas e licenças sem texto local precisam ser resolvidos à mão.
+- O `packages.lock` é uma lista única de propósito, sem as seções por repositório: ele só serve para o `rebuild` saber o que saiu do `.conf`.
+
+## Testes
+
+```bash
+bash tests/run.sh
+(cd go && go test ./...)
+```
+
+Rode como usuário comum, não como root.
+
 ## Backup automático do config pessoal (fish)
 
 Se você estiver usando um repositório separado para armazenar suas configurações (veja Instalação rápida), o arquivo examples/arnyx-backup.fish automatiza o backup do seu packages.conf para esse repositório.
