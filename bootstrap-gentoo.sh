@@ -20,23 +20,25 @@ header "Bootstrap do Arnyx (Gentoo)"
 command -v emerge >/dev/null 2>&1 || die "Isso não é um sistema Gentoo (emerge não encontrado)."
 [[ "$EUID" -ne 0 ]] || die "Não roda isso como root. O script usa sudo só quando precisa."
 
-if [[ -n "$CONFIG_REPO" ]]; then
-    msg="Vai instalar dev-vcs/git, app-portage/portage-utils, app-shells/fzf, instalar o Arnyx, e restaurar seu packages.conf de:\n   $CONFIG_REPO"
-else
-    msg="Vai instalar dev-vcs/git, app-portage/portage-utils, app-shells/fzf, e instalar o Arnyx com uma configuração vazia (sem restaurar pacotes)."
-fi
-echo -e "$msg"
-read -rp "Continuar? [s/N] " confirm
-[[ "$confirm" =~ ^[sS]$ ]] || { info "Cancelado."; exit 0; }
-
-header "1/3 — Dependências base"
 DEPS=()
 command -v git    >/dev/null 2>&1 || DEPS+=(dev-vcs/git)
 command -v qlist  >/dev/null 2>&1 || DEPS+=(app-portage/portage-utils)
 command -v fzf    >/dev/null 2>&1 || DEPS+=(app-shells/fzf)
 
+if [[ -n "$CONFIG_REPO" ]]; then
+    echo -e "Vai instalar o Arnyx e restaurar seu packages.conf de:\n   $CONFIG_REPO"
+else
+    echo "Vai instalar o Arnyx com uma configuração vazia (sem restaurar pacotes)."
+fi
 if (( ${#DEPS[@]} )); then
-    info "Instalando: ${DEPS[*]}"
+    info "Dependências a instalar: ${DEPS[*]}"
+    emerge --pretend "${DEPS[@]}"
+fi
+read -rp "Continuar? [s/N] " confirm
+[[ "$confirm" =~ ^[sS]$ ]] || { info "Cancelado."; exit 0; }
+
+header "1/3 — Dependências base"
+if (( ${#DEPS[@]} )); then
     sudo emerge --ask=n --quiet "${DEPS[@]}"
 else
     ok "git, portage-utils e fzf já instalados."

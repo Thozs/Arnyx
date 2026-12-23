@@ -101,42 +101,88 @@ backend_conf_section() {
     echo "$r"
 }
 
-declare -A _PICKED=()
+declare -A _PICKED=() _UNRESOLVED=()
+MIGRATE_NAMES=()
+MIGRATE_SKIP="${XDG_STATE_HOME:-$HOME/.local/state}/arnyx/migrate-skip"
+
+_bare_names() {
+    local f
+    for f in "$CONF" "$LOCK"; do
+        [[ -f "$f" ]] || continue
+        awk '/^\[/ { s = ($0 != "[yay]"); next } s && /^[^#[:space:]]/ && $1 !~ /\// { print $1 }' "$f"
+    done | sort -u
+}
+
+_pending_names() {
+    comm -23 <(_bare_names) <(sort -u "$MIGRATE_SKIP" 2>/dev/null)
+}
+
+_skip_names() {
+    mkdir -p "${MIGRATE_SKIP%/*}" && printf '%s\n' "$@" >> "$MIGRATE_SKIP"
+}
 
 _convert_names() {
-    local file="$1" name
-    local bare=()
-    mapfile -t bare < <(awk '/^\[/ { s = ($0 != "[yay]"); next } s && /^[^#[:space:]]/ && $1 !~ /\// { print $1 }' "$file" | sort -u)
-    (( ${#bare[@]} )) || return 0
-    [[ -f "$file.antes-categoria" ]] || cp "$file" "$file.antes-categoria"
-    for name in "${bare[@]}"; do
+    local file="$1" name target tmp
+    for name in "${MIGRATE_NAMES[@]}"; do
+        awk -v n="$name" '$1 == n { f = 1 } END { exit !f }' "$file" || continue
+        [[ -z "${_UNRESOLVED[$name]:-}" ]] || continue
         local found=()
         mapfile -t found < <(_installed_atoms "$name")
         (( ${#found[@]} )) || mapfile -t found < <(_tree_atoms "$name")
         CANON="${_PICKED[$name]:-}"
-        if [[ -n "$CANON" ]] || { (( ${#found[@]} )) && _pick_atom "$name" "${found[@]}"; }; then
-            _PICKED["$name"]="$CANON"
-            local tmp; tmp="$(mktemp)"
-            awk -v n="$name" '
-                /^# não verificado/ { if (held != "") print held; held = $0; next }
-                $1 == n { held = ""; next }
-                { if (held != "") { print held; held = "" } print }
-                END { if (held != "") print held }
-            ' "$file" > "$tmp" && mv "$tmp" "$file"
-            grep -Fxq -- "$CANON" "$file" || CONF="$file" _add_to_conf pacman "$CANON"
-            ok "$name → $CANON"
-        else
-            warn "'$name' ficou sem categoria em $file — corrija com 'arn edit'."
+        if [[ -z "$CANON" ]] && ! { (( ${#found[@]} )) && _pick_atom "$name" "${found[@]}"; }; then
+            _UNRESOLVED["$name"]=1
+            if (( ${#found[@]} < 2 )) || [[ -t 0 ]]; then
+                _skip_names "$name"
+                warn "'$name' ficou sem categoria — corrija com 'arn edit' (não aviso de novo)."
+            fi
+            continue
         fi
+        _PICKED["$name"]="$CANON"
+        [[ -f "$file.antes-categoria" ]] || cp "$file" "$file.antes-categoria"
+        target="$(backend_conf_section "$CANON")"
+        grep -Fxq -- "$CANON" "$file" && target=""
+        tmp="$(mktemp)"
+        awk -v n="$name" -v new="$CANON" -v target="[$target]" '
+            /^\[/ { sec = $0 }
+            /^# não verificado/ { if (held != "") print held; held = $0; next }
+            $1 == n { held = ""; if (sec == target && !done) { print new; done = 1 } next }
+            { if (held != "") { print held; held = "" } print }
+            END { if (held != "") print held }
+        ' "$file" > "$tmp" && mv "$tmp" "$file"
+        grep -Fxq -- "$CANON" "$file" || CONF="$file" _add_to_conf pacman "$CANON"
+        ok "${file##*/}: $name → $CANON"
     done
 }
 
 backend_migrate() {
-    (( ${_MIGRATED:-0} )) && return 0
-    _MIGRATED=1
+    local force="${1:-0}" reply=""
+    if (( force )); then
+        mapfile -t MIGRATE_NAMES < <(_bare_names)
+    else
+        mapfile -t MIGRATE_NAMES < <(_pending_names)
+    fi
+    (( ${#MIGRATE_NAMES[@]} )) || return 0
+    warn "Nomes sem categoria no .conf/lock: ${MIGRATE_NAMES[*]}"
+    info "A conversão reescreve os arquivos; o original fica em *.antes-categoria."
+    read -r -p "$(echo -e "${YELLOW}?${NC} Converter para categoria/nome? [s/N] ")" reply || return 0
+    if [[ ! "$reply" =~ ^[sS]$ ]]; then
+        _skip_names "${MIGRATE_NAMES[@]}"
+        info "Nada alterado. Não pergunto de novo; rode 'arn comp migrate' quando quiser."
+        return 0
+    fi
     _convert_names "$CONF"
     [[ -f "$LOCK" ]] && _convert_names "$LOCK"
     return 0
+}
+
+backend_migrate_hint() {
+    local names=()
+    mapfile -t names < <(_pending_names)
+    (( ${#names[@]} )) || return 0
+    [[ -f "$MIGRATE_SKIP.avisado" ]] && return 0
+    warn "Há nomes sem categoria no .conf (${names[*]}). Rode: arn comp migrate"
+    mkdir -p "${MIGRATE_SKIP%/*}" && : > "$MIGRATE_SKIP.avisado"
 }
 
 backend_list() {
@@ -172,18 +218,78 @@ _etc_lines() {
         | sed -E 's/#.*$//; s/[[:space:]]+/ /g; s/^ //; s/ $//' | grep -v -e '^$' -e 'CPU_FLAGS_' || true
 }
 
-_make_var() (
-    set +u
-    unset USE COMMON_FLAGS
-    [[ -f "$PORTAGE_ETC/make.conf" ]] && source "$PORTAGE_ETC/make.conf" >/dev/null 2>&1
-    v="${!1}"
-    echo $v
-)
+_make_var() {
+    local mk="$PORTAGE_ETC/make.conf" files=()
+    [[ -e "$mk" ]] || return 0
+    mapfile -t files < <(find -L "$mk" -type f ! -name '._cfg*' ! -name '*~' | sort)
+    (( ${#files[@]} )) || return 0
+    awk -v want="$1" -v q="'" '
+        function ref(    name, m) {
+            m = substr(s, i)
+            if (match(m, /^\$\{[A-Za-z_][A-Za-z0-9_]*\}/)) name = substr(m, 3, RLENGTH - 3)
+            else if (match(m, /^\$[A-Za-z_][A-Za-z0-9_]*/)) name = substr(m, 2, RLENGTH - 1)
+            else { i++; return "$" }
+            i += RLENGTH
+            return vars[name]
+        }
+        function value(    v, c, quote) {
+            while (i <= len) {
+                c = substr(s, i, 1)
+                if (quote == q) { if (c == q) quote = ""; else v = v c; i++; continue }
+                if (c == "\\") { c = substr(s, i + 1, 1); if (c != "\n") v = v c; i += 2; continue }
+                if (c == "$") { v = v ref(); continue }
+                if (quote == "\"") { if (c == "\"") quote = ""; else v = v c; i++; continue }
+                if (c == "\"" || c == q) { quote = c; i++; continue }
+                if (c ~ /[ \t\n;#]/) break
+                v = v c; i++
+            }
+            return v
+        }
+        function parse(text,    s0, i0, l0, m, path, line, sub_text) {
+            s0 = s; i0 = i; l0 = len
+            s = text; i = 1; len = length(s)
+            while (i <= len) {
+                m = substr(s, i)
+                if (match(m, /^[ \t\n;]+/)) { i += RLENGTH; continue }
+                if (match(m, /^#[^\n]*/)) { i += RLENGTH; continue }
+                if (match(m, /^(export|source)[ \t]+/)) {
+                    i += RLENGTH
+                    if (m ~ /^source/ && depth < 5) {
+                        path = value(); sub_text = ""
+                        while ((getline line < path) > 0) sub_text = sub_text line "\n"
+                        close(path)
+                        depth++; parse(sub_text); depth--
+                    }
+                    continue
+                }
+                if (match(m, /^[A-Za-z_][A-Za-z0-9_]*=/)) {
+                    line = substr(m, 1, RLENGTH - 1)
+                    i += RLENGTH
+                    vars[line] = value()
+                    continue
+                }
+                if (match(m, /^[^ \t\n;]+/)) i += RLENGTH; else i++
+            }
+            s = s0; i = i0; len = l0
+        }
+        { all = all $0 "\n" }
+        END {
+            parse(all)
+            n = split(vars[want], t, /[ \t\n]+/)
+            for (k = 1; k <= n; k++) if (t[k] != "") out = out (out == "" ? "" : " ") t[k]
+            print out
+        }
+    ' "${files[@]}"
+}
 
 _comp_render() {
     local merge="$1" kind var v
     echo "[make.conf]"
+    local kept=""
+    (( merge )) && kept="$(_comp_section make.conf)"
+    [[ -n "$kept" ]] && printf '%s\n' "$kept"
     for var in USE COMMON_FLAGS; do
+        grep -q "^$var=" <<< "$kept" && continue
         v="$(_make_var "$var")"
         [[ -n "$v" ]] && echo "$var=\"$v\""
     done
@@ -215,21 +321,57 @@ _write_etc() {
     printf '%s\n' "$@" | sudo tee -a "$p" >/dev/null
 }
 
+declare -A _LIC_REPLY=()
+
+_license_path() { compgen -G "$PORTAGE_REPOS/*/licenses/$1" 2>/dev/null | head -n1; }
+
+_license_ok() {
+    local lic="$1" path reply=""
+    if [[ ! "$lic" =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]*$ ]]; then
+        warn "'$lic' é grupo ou curinga: não aceito automaticamente. Resolva em $PORTAGE_ETC/package.license."
+        return 1
+    fi
+    [[ -n "${_LIC_REPLY[$lic]:-}" ]] && return "${_LIC_REPLY[$lic]%% *}"
+    path="$(_license_path "$lic")"
+    if [[ -z "$path" || ! -r "$path" ]]; then
+        warn "Texto da licença '$lic' não encontrado: não aceito. Resolva manualmente."
+        _LIC_REPLY["$lic"]=1
+        return 1
+    fi
+    echo -e "\n${BOLD}── Licença '$lic' ($path) ──${NC}\n"
+    cat "$path"
+    echo -e "\n${BOLD}── Fim da licença '$lic' ──${NC}\n"
+    read -r -p "$(echo -e "${YELLOW}?${NC} Você leu e ACEITA a licença '$lic'? [a/N] ")" reply
+    if [[ "$reply" =~ ^[aA]$ ]]; then _LIC_REPLY["$lic"]=0; return 0; fi
+    _LIC_REPLY["$lic"]=1
+    return 1
+}
+
 _comp_apply() {
     [[ -f "$(_comp_file)" ]] || return 0
     local kind sec file line rc=0
     for kind in "${COMP_KINDS[@]}"; do
         sec="${kind%%:*}" file="${kind#*:}"
         local missing=()
-        mapfile -t missing < <(comm -23 <(_comp_section "$sec" | sed -E 's/[[:space:]]+/ /g; s/ $//' | sort -u) <(_etc_lines "$file" | sort -u))
+        mapfile -t missing < <(comm -23 <(_comp_section "$sec" | sed -E 's/#.*$//; s/[[:space:]]+/ /g; s/ $//' | sed '/^$/d' | sort -u) <(_etc_lines "$file" | sort -u))
         (( ${#missing[@]} )) || continue
         echo -e "\n${BOLD}Vai gravar em $PORTAGE_ETC/$file:${NC}"
         printf '  + %s\n' "${missing[@]}"
         if [[ "$sec" == licenses ]]; then
-            _ask_yes "ACEITA essas licenças?" || { rc=1; continue; }
-        else
-            _ask_yes "Gravar?" || { rc=1; continue; }
+            local line lic ok_line accepted=() tok=()
+            for line in "${missing[@]}"; do
+                ok_line=1
+                read -ra tok <<< "$line"
+                for lic in "${tok[@]:1}"; do
+                    [[ "$lic" == -* ]] || _license_ok "$lic" || ok_line=0
+                done
+                if (( ok_line )); then accepted+=("$line"); else warn "Não será gravado: $line"; rc=1; fi
+            done
+            (( ${#accepted[@]} )) || continue
+            missing=("${accepted[@]}")
+            printf '  + %s\n' "${missing[@]}"
         fi
+        _ask_yes "Gravar?" || { rc=1; continue; }
         _write_etc "$file" "${missing[@]}" || rc=1
     done
 
@@ -237,7 +379,9 @@ _comp_apply() {
     [[ -f "$mk" ]] || return "$rc"
     want="$(_comp_section make.conf | sed -n 's/^USE="\(.*\)"$/\1/p')"
     cur=" $(_make_var USE) "
-    for t in $(printf '%s' "$want"); do
+    local want_use=()
+    read -ra want_use <<< "$want"
+    for t in "${want_use[@]}"; do
         [[ "$cur" == *" $t "* ]] || add+=("$t")
     done
     if (( ${#add[@]} )); then
@@ -250,7 +394,7 @@ _comp_apply() {
     cur="$(_make_var COMMON_FLAGS)"
     if [[ -n "$want" && "$want" != "$cur" ]]; then
         echo -e "\n${BOLD}COMMON_FLAGS:${NC} '$cur' → '$want'"
-        if ! grep -q '^COMMON_FLAGS=' "$mk" || [[ "$want" == *['|&\"']* ]]; then
+        if ! grep -qE '^COMMON_FLAGS="[^"\\]*"[[:space:]]*(#.*)?$' "$mk" || [[ "$want" == *['|&\"']* ]]; then
             warn "Ajuste o COMMON_FLAGS no make.conf manualmente."; rc=1
         elif _ask_yes "Gravar?"; then
             sudo sed -i "s|^COMMON_FLAGS=.*|COMMON_FLAGS=\"$want\"|" "$mk" || rc=1
@@ -287,8 +431,9 @@ backend_presync() {
 cmd_comp() {
     need_conf
     case "${1:-}" in
-        save)  _comp_save 0 ;;
-        apply) _comp_apply ;;
-        *)     die "Uso: comp save|apply" ;;
+        save)    _comp_save 0 ;;
+        apply)   _comp_apply ;;
+        migrate) backend_migrate 1 ;;
+        *)       die "Uso: comp save|apply|migrate" ;;
     esac
 }
