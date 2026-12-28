@@ -24,6 +24,33 @@ backend_check_available || die "$(backend_unavailable_msg)"
 
 need_conf() {
     [[ -f "$CONF" ]] || die "Arquivo de configuração não encontrado: $CONF\n   Rode: arn init"
+    _validate_conf_sections
+}
+
+# Seção desconhecida é erro: ignorar em silêncio apaga o lock no sync.
+_validate_conf_sections() {
+    declare -F backend_get_section >/dev/null && return 0
+    local sec
+    while IFS= read -r sec; do
+        [[ "$sec" != \!* ]] || die "Cabeçalho de seção inválido no .conf: ${sec#!}"
+        [[ "$sec" == pacman || "$sec" == yay ]] \
+            || die "Seção desconhecida no .conf: [$sec] (válidas: [pacman] e [yay])"
+    done < <(awk '
+        /^[[:space:]]*\[/ {
+            if (match($0, /^[[:space:]]*\[[^]]+\][[:space:]]*$/)) {
+                sec = $0
+                gsub(/^[[:space:]]*\[|\][[:space:]]*$/, "", sec)
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", sec)
+                print sec
+            } else print "!" $0
+        }' "$CONF")
+}
+
+_reject_flags() {
+    local a
+    for a in "$@"; do
+        [[ "$a" == -* ]] && die "Argumento desconhecido: $a"
+    done
 }
 
 _migrate() {
@@ -100,16 +127,22 @@ get_section() {
     local section="$1"
     if declare -F backend_get_section >/dev/null; then backend_get_section "$section"; return; fi
     awk -v sec="$section" '
-        /^\[/ { in_sec = ($0 == "["sec"]") ; next }
-        in_sec && /^[^#[:space:]]/ { print $1 }
+        /^[[:space:]]*\[/ {
+            line = $0
+            gsub(/^[[:space:]]*\[|\][[:space:]]*$/, "", line)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+            in_sec = (line == sec)
+            next
+        }
+        in_sec && $0 !~ /^[[:space:]]*(#|$)/ { print $1 }
     ' "$CONF"
 }
 
 _remove_from_conf() {
     local pkg="$1" tmp
     tmp="$(mktemp)"
-    grep -Fxv -- "$pkg" "$CONF" > "$tmp" || true
-    mv "$tmp" "$CONF"
+    awk -v p="$pkg" '/^[[:space:]]*\[/ || /^[[:space:]]*#/ || NF == 0 || $1 != p' "$CONF" > "$tmp"
+    cat "$tmp" > "$CONF"; rm -f "$tmp"
 }
 
 _conf_section() {
@@ -127,17 +160,24 @@ _add_to_conf() {
     tmp="$(mktemp)"
     awk -v sec="$manager" -v pkg="$pkg" -v cmt="$comment" '
         function emit() { if (cmt != "") print "# " cmt; print pkg }
-        $0 == "["sec"]" { print; in_sec=1; found=1; next }
-        in_sec && /^\[/ { emit(); in_sec=0 }
+        function header(    line) {
+            line = $0
+            gsub(/^[[:space:]]*\[|\][[:space:]]*$/, "", line)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+            return line
+        }
+        /^[[:space:]]*\[/ && header() == sec { print; in_sec=1; found=1; next }
+        in_sec && /^[[:space:]]*\[/ { emit(); in_sec=0 }
         { print }
         END {
             if (in_sec) emit()
             else if (!found) { print "[" sec "]"; emit() }
         }
-    ' "$CONF" > "$tmp" && mv "$tmp" "$CONF"
+    ' "$CONF" > "$tmp" && cat "$tmp" > "$CONF"; rm -f "$tmp"
 }
 
 cmd_init() {
+    (( $# == 0 )) || die "Uso: init"
     local dir; dir="$(dirname "$CONF")"
     mkdir -p "$dir"
 
@@ -159,6 +199,7 @@ EOF
 }
 
 cmd_add() {
+    _reject_flags "$@"
     local manager="${1:-}"; shift || true
     local pkg
     [[ "$manager" == "pacman" || "$manager" == "yay" ]] \
@@ -286,6 +327,7 @@ _install_new_batch() {
         ok "Adicionado '$pkg' à seção [$(_conf_section "$manager" "$pkg")] no .conf"
     done
 
+    local rc=0
     info "Instalando ${#pkgs[@]} pacote(s) via $manager: ${pkgs[*]}"
     if declare -F pacman_install_batch >/dev/null; then
         if [[ "$manager" == "pacman" ]]; then
@@ -303,20 +345,22 @@ _install_new_batch() {
         for pkg in "${pkgs[@]}"; do
             [[ -n "${got[$pkg]:-}" ]] && continue
             warn "'$pkg' não foi instalado. Removendo do .conf..."
-            _remove_from_conf "$pkg"
+            _remove_from_conf "$pkg"; rc=1
         done
     else
         _install_batch "$manager" "${pkgs[@]}" || true
         for pkg in "${pkgs[@]}"; do
             pkg_installed_now "$pkg" && continue
             warn "'$pkg' não foi instalado. Removendo do .conf..."
-            _remove_from_conf "$pkg"
+            _remove_from_conf "$pkg"; rc=1
         done
     fi
+    return $rc
 }
 
 cmd_install() {
     (( $# )) || die "Uso: install <pacote> [pacote2 ...]"
+    _reject_flags "$@"
     need_conf
     _migrate
     _canon_args "$@"
@@ -325,7 +369,7 @@ cmd_install() {
     RESOLVED=()
     declare -F backend_resolve_batch >/dev/null && backend_resolve_batch "$@"
 
-    local pkg where new_pac=() new_yay=()
+    local pkg where new_pac=() new_yay=() failed=0
     for pkg in "$@"; do
         if get_section "pacman" | grep -qx -- "$pkg"; then
             _try_upgrade_pkg "pacman" "$pkg"
@@ -353,19 +397,23 @@ cmd_install() {
                 info "'$pkg' encontrado no AUR → yay"
                 new_yay+=("$pkg") ;;
             *)
-                err "'$pkg' não encontrado nem no repo oficial nem no AUR." ;;
+                err "'$pkg' não encontrado nem no repo oficial nem no AUR."
+                failed=1 ;;
         esac
     done
 
-    (( ${#new_pac[@]} )) && _install_new_batch "pacman" "${new_pac[@]}"
-    (( ${#new_yay[@]} )) && _install_new_batch "yay" "${new_yay[@]}"
+    (( ${#new_pac[@]} )) && { _install_new_batch "pacman" "${new_pac[@]}" || failed=1; }
+    (( ${#new_yay[@]} )) && { _install_new_batch "yay" "${new_yay[@]}" || failed=1; }
     (( ${#new_pac[@]} + ${#new_yay[@]} )) && _write_lock_from_conf
 
     _check_pending_cfg
+    (( failed )) && return 1
+    return 0
 }
 
 cmd_search() {
     (( $# )) || die "Uso: search <termo>"
+    _reject_flags "$@"
     command -v fzf >/dev/null 2>&1 || die "fzf não encontrado. Instale com: arn install fzf"
     local term="$*"
 
@@ -409,7 +457,12 @@ cmd_manage() {
     command -v fzf >/dev/null 2>&1 || die "fzf não encontrado. Instale com: arn install fzf"
 
     local show_all=0
-    [[ "${1:-}" == "--all" || "${1:-}" == "-a" ]] && show_all=1
+    case "${1:-}" in
+        "") ;;
+        --all|-a) show_all=1 ;;
+        *) die "Uso: manage [--all]" ;;
+    esac
+    (( $# <= 1 )) || die "Uso: manage [--all]"
 
     _load_installed_set
 
@@ -459,7 +512,7 @@ cmd_manage() {
     local raw
     raw=$(printf '%s\n' "${lines[@]}" | sort -k3 | fzf \
         --multi \
-        --header 'TAB/espaço/enter: marca vários  •  D: remove do .conf  •  A: adota no .conf  •  ESC: cancela' \
+        --header 'TAB/espaço: marca vários  •  D: remove do .conf  •  A: adota no .conf  •  ESC: cancela' \
         --bind 'space:toggle+up,tab:toggle+down' \
         --expect='D,A')
 
@@ -509,12 +562,13 @@ cmd_manage() {
 
 cmd_remove() {
     (( $# )) || die "Uso: remove <pacote> [pacote2 ...]"
+    _reject_flags "$@"
     need_conf
     _migrate
     _canon_args "$@"
     set -- "${CANON_ARGS[@]}"
 
-    local pkg
+    local pkg failed=0
     for pkg in "$@"; do
         local found_in=""
         get_section "pacman" | grep -qx "$pkg" && found_in="pacman"
@@ -524,9 +578,10 @@ cmd_remove() {
             warn "'$pkg' não está no .conf"
             if pkg_installed_now "$pkg"; then
                 info "Pacote encontrado no sistema. Removendo..."
-                pkg_remove "$pkg" && ok "Removido: $pkg" || err "Falha ao remover: $pkg"
+                pkg_remove "$pkg" && ok "Removido: $pkg" || { err "Falha ao remover: $pkg"; failed=1; }
             else
                 err "'$pkg' não está instalado nem no .conf."
+                failed=1
             fi
             continue
         fi
@@ -536,16 +591,18 @@ cmd_remove() {
 
         if pkg_installed_now "$pkg"; then
             info "Desinstalando $pkg e dependências órfãs..."
-            pkg_remove "$pkg" && ok "Desinstalado: $pkg" || warn "Falha ao desinstalar. Remova manualmente."
+            pkg_remove "$pkg" && ok "Desinstalado: $pkg" || { warn "Falha ao desinstalar. Remova manualmente."; failed=1; }
         else
             info "'$pkg' já não estava instalado no sistema."
         fi
     done
 
     _write_lock_from_conf
+    return "$failed"
 }
 
 cmd_sync() {
+    (( $# == 0 )) || die "Uso: sync"
     need_conf
     _migrate
     local BATCH_KEEP=1 NO_ASK=1 failed=0
@@ -595,7 +652,12 @@ cmd_rebuild() {
     local BATCH_KEEP=1 NO_ASK=1 failed=0
 
     local dry_run=0
-    [[ "${1:-}" == "--dry-run" || "${1:-}" == "-n" ]] && dry_run=1
+    case "${1:-}" in
+        "") ;;
+        --dry-run|-n) dry_run=1 ;;
+        *) die "Uso: rebuild [--dry-run]" ;;
+    esac
+    (( $# <= 1 )) || die "Uso: rebuild [--dry-run]"
 
     if (( dry_run )); then _migrate_hint; else _migrate; fi
 
@@ -608,8 +670,8 @@ cmd_rebuild() {
 
     local pac_installed=() yay_installed=()
     if [[ -f "$LOCK" ]]; then
-        mapfile -t pac_installed < <(awk '/^\[pacman\]/{f=1;next}/^\[/{f=0}f&&/\S/{print $1}' "$LOCK") || true
-        mapfile -t yay_installed < <(awk '/^\[yay\]/{f=1;next}/^\[/{f=0}f&&/\S/{print $1}' "$LOCK")    || true
+        mapfile -t pac_installed < <(awk '/^[[:space:]]*\[pacman\][[:space:]]*$/{f=1;next}/^[[:space:]]*\[/{f=0}f&&/[^[:space:]]/{print $1}' "$LOCK") || true
+        mapfile -t yay_installed < <(awk '/^[[:space:]]*\[yay\][[:space:]]*$/{f=1;next}/^[[:space:]]*\[/{f=0}f&&/[^[:space:]]/{print $1}' "$LOCK")    || true
     fi
 
     local pac_missing=() yay_missing=()
@@ -670,7 +732,7 @@ cmd_rebuild() {
 
     _load_installed_set
 
-    local removed_any=0
+    local removed_any=0 removal_failed=0
     if (( ${#to_remove[@]} )); then
         local reply
         read -r -p "$(echo -e "${YELLOW}?${NC} Remover os ${#to_remove[@]} pacote(s) órfão(s) listados acima? [s/N] ")" reply
@@ -678,7 +740,7 @@ cmd_rebuild() {
             for pkg in "${to_remove[@]}"; do
                 if _is_installed "$pkg"; then
                     warn "Removendo (saiu do .conf): $pkg"
-                    pkg_remove_force "$pkg" 2>/dev/null && removed_any=1 || true
+                    pkg_remove_force "$pkg" 2>/dev/null && removed_any=1 || removal_failed=1
                 fi
             done
         else
@@ -690,8 +752,9 @@ cmd_rebuild() {
 
     _write_lock_from_conf
     _snapshot_generation "rebuild"
-    if (( failed )); then
-        err "Rebuild incompleto: algum pacote não foi instalado."
+    if (( failed || removal_failed )); then
+        (( failed )) && err "Rebuild incompleto: algum pacote não foi instalado."
+        (( removal_failed )) && err "Rebuild incompleto: algum pacote órfão não foi removido."
         _check_pending_cfg
         return 1
     fi
@@ -700,6 +763,7 @@ cmd_rebuild() {
 }
 
 cmd_upgrade() {
+    (( $# <= 1 )) || die "Uso: upgrade [pacman|yay]"
     local target="${1:-all}"
     local rc_primary=0 rc_secondary=0
     local did_primary=0 did_secondary=0
@@ -756,6 +820,7 @@ cmd_upgrade() {
 }
 
 cmd_list() {
+    (( $# == 0 )) || die "Uso: list"
     need_conf
     _migrate_hint
     header "Pacotes declarados em $CONF"
@@ -790,6 +855,7 @@ cmd_list() {
 }
 
 cmd_diff() {
+    (( $# == 0 )) || die "Uso: diff"
     need_conf
     _migrate_hint
     header "Diff — declarado vs instalado"
@@ -814,7 +880,7 @@ cmd_diff() {
     if [[ -f "$LOCK" ]]; then
         echo -e "\n${BOLD}No lock mas removidos do .conf (serão removidos no rebuild):${NC}"
         local lock_pkgs=()
-        mapfile -t lock_pkgs < <(awk '/^\[/{next}/\S/{print $1}' "$LOCK") || true
+        mapfile -t lock_pkgs < <(awk '/^[[:space:]]*\[/{next}/[^[:space:]]/{print $1}' "$LOCK") || true
         local orphan=0
         for pkg in "${lock_pkgs[@]:-}"; do
             [[ -z "$pkg" ]] && continue
@@ -835,6 +901,7 @@ cmd_diff() {
 
 cmd_why() {
     (( $# == 1 )) || die "Uso: why <pacote>"
+    _reject_flags "$@"
     _canon_args "$1"
     local pkg="${CANON_ARGS[0]:-$1}"
 
@@ -879,6 +946,7 @@ cmd_why() {
 
 cmd_unmask() {
     (( $# )) || die "Uso: unmask <pacote> [pacote2 ...]"
+    _reject_flags "$@"
     local pkg
     for pkg in "$@"; do
         pkg_unmask "$pkg"
@@ -887,6 +955,7 @@ cmd_unmask() {
 }
 
 cmd_edit() {
+    (( $# == 0 )) || die "Uso: edit"
     need_conf
     local -a editor
     read -ra editor <<< "${EDITOR:-nano}"
@@ -894,15 +963,40 @@ cmd_edit() {
     info "Rode 'sync' para instalar novos ou 'rebuild' para sincronização completa."
 }
 
+_lock_section() {
+    [[ -f "$LOCK" ]] || return 0
+    awk -v sec="$1" '
+        /^[[:space:]]*\[/ {
+            line = $0
+            gsub(/^[[:space:]]*\[|\][[:space:]]*$/, "", line)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+            f = (line == sec)
+            next
+        }
+        f && /[^[:space:]]/ { print $1 }
+    ' "$LOCK"
+}
+
+# Lock = o que o Arnyx gerencia: entra instalado, sai só removido de fato.
 _write_lock_from_conf() {
-    local pac=(); mapfile -t pac < <(get_section "pacman") || true
-    local aur=(); mapfile -t aur < <(get_section "yay")    || true
+    local sec pkg
+    local pac=() aur=()
+    for sec in pacman yay; do
+        local -A seen=()
+        while IFS= read -r pkg; do
+            [[ -n "$pkg" && -z "${seen[$pkg]:-}" ]] || continue
+            seen["$pkg"]=1
+            pkg_installed_now "$pkg" || continue
+            if [[ "$sec" == pacman ]]; then pac+=("$pkg"); else aur+=("$pkg"); fi
+        done < <({ _lock_section "$sec"; get_section "$sec"; })
+    done
     {
         echo "[pacman]"
-        printf '%s\n' "${pac[@]:-}"
+        (( ${#pac[@]} )) && printf '%s\n' "${pac[@]}"
         echo ""
         echo "[yay]"
-        printf '%s\n' "${aur[@]:-}"
+        (( ${#aur[@]} )) && printf '%s\n' "${aur[@]}"
+        true
     } > "$LOCK"
 }
 
@@ -972,6 +1066,8 @@ _snapshot_generation() {
 }
 
 cmd_rollback() {
+    (( $# <= 1 )) || die "Uso: rollback [N]"
+    [[ -z "${1:-}" || "$1" =~ ^[0-9]+$ ]] || die "Uso: rollback [N]"
     local entries=(); mapfile -t entries < <(_gen_list)
     (( ${#entries[@]} )) || die "Nenhuma geração salva ainda. Rode 'sync' ou 'rebuild' ao menos uma vez."
 
@@ -1130,6 +1226,7 @@ _aliases_install() {
 }
 
 cmd_aliases() {
+    (( $# == 1 )) || die "Uso: arn aliases install"
     case "${1:-}" in
         install) _aliases_install ;;
         *) die "Uso: arn aliases install" ;;
@@ -1232,24 +1329,28 @@ case "${1:-help}" in
 esac
 
 case "${1:-help}" in
-    init)    cmd_init ;;
+    init)    shift; cmd_init "$@" ;;
     install) shift; cmd_install "$@" ;;
     search)  shift; cmd_search "$@" ;;
     manage)  shift; cmd_manage "$@" ;;
     add)     shift; cmd_add "$@" ;;
     remove)  shift; cmd_remove "$@" ;;
-    sync)    cmd_sync ;;
+    sync)    shift; cmd_sync "$@" ;;
     rebuild) shift; cmd_rebuild "$@" ;;
     upgrade) shift; cmd_upgrade "$@" ;;
-    list)    cmd_list ;;
-    diff)    cmd_diff ;;
+    list)    shift; cmd_list "$@" ;;
+    diff)    shift; cmd_diff "$@" ;;
     why)     shift; cmd_why "$@" ;;
-    edit)    cmd_edit ;;
+    edit)    shift; cmd_edit "$@" ;;
     unmask)  shift; cmd_unmask "$@" ;;
     rollback) shift; cmd_rollback "$@" ;;
     aliases) shift; cmd_aliases "$@" ;;
     comp)    shift; declare -F cmd_comp >/dev/null || die "Disponível só no Gentoo."; cmd_comp "$@" ;;
-    version|-v|--version) echo "arn $VERSION"; exit 0 ;;
-    help|-h|--help) usage ;;
+    version|-v|--version)
+        (( $# == 1 )) || die "Uso: arn version"
+        echo "arn $VERSION"; exit 0 ;;
+    help|-h|--help)
+        (( $# == 1 )) || die "Uso: arn help"
+        usage ;;
     *) err "Comando desconhecido: $1"; usage; exit 1 ;;
 esac

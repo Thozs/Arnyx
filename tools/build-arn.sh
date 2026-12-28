@@ -9,15 +9,21 @@ BACKEND=""
 for arg in "$@"; do
     case "$arg" in
         --backend=*) BACKEND="${arg#--backend=}" ;;
+        *) echo "Erro: argumento desconhecido '$arg' (use --backend=arch ou --backend=gentoo)." >&2; exit 1 ;;
     esac
 done
 
 if [[ -z "$BACKEND" ]]; then
-    if [[ -f /etc/os-release ]] && grep -qiE '^ID=("|'"'"')?gentoo' /etc/os-release; then
-        BACKEND="gentoo"
-    else
-        BACKEND="arch"
+    os_id=""; os_like=""
+    if [[ -f /etc/os-release ]]; then
+        os_id="$(sed -n 's/^ID=//p' /etc/os-release | head -n1 | tr -d "\"'")"
+        os_like="$(sed -n 's/^ID_LIKE=//p' /etc/os-release | head -n1 | tr -d "\"'")"
     fi
+    case " $os_id $os_like " in
+        *" gentoo "*) BACKEND="gentoo" ;;
+        *" arch "*|*" archlinux "*) BACKEND="arch" ;;
+        *) echo "Erro: distro não suportada (ID='${os_id:-?}'). Backends: arch e gentoo." >&2; exit 1 ;;
+    esac
 fi
 
 CORE="$REPO_ROOT/src/core.sh"
@@ -66,6 +72,15 @@ if [[ "$BACKEND" == "gentoo" ]]; then
     # No core, "pacman" é só o rótulo da fonte primária (sem chamada ao
     # binário): a troca por "portage" e a limpeza do AUR são textuais.
     sed -i 's/\bpacman\b/portage/g' "$OUT"
+
+    # Validação fixa [pacman]/[yay] não vale no Gentoo (seções são
+    # repositórios); conf.sh traz o stub. Remove a do core gerado.
+    awk '
+        /^# Seção desconhecida/ { skip=1 }
+        skip && /^}/ { skip=0; next }
+        !skip { print }
+    ' "$OUT" > "$OUT.tmp" && mv "$OUT.tmp" "$OUT"
+    chmod +x "$OUT"
 
     sed -i \
         -e '/Seção \[yay\]/d' \

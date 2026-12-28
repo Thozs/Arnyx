@@ -86,11 +86,20 @@ backend_canon_args() {
     done
 }
 
+# Seções do Gentoo são repositórios: sem validação fixa de nomes.
+_validate_conf_sections() { return 0; }
+
 backend_get_section() {
     [[ "$1" == pacman ]] || return 0
     awk '
-        /^\[/ { in_sec = ($0 != "[yay]"); next }
-        in_sec && /^[^#[:space:]]/ { print $1 }
+        /^[[:space:]]*\[/ {
+            line = $0
+            gsub(/^[[:space:]]*\[|\][[:space:]]*$/, "", line)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+            in_sec = (line != "yay")
+            next
+        }
+        in_sec && $0 !~ /^[[:space:]]*(#|$)/ { print $1 }
     ' "$CONF"
 }
 
@@ -109,7 +118,7 @@ _bare_names() {
     local f
     for f in "$CONF" "$LOCK"; do
         [[ -f "$f" ]] || continue
-        awk '/^\[/ { s = ($0 != "[yay]"); next } s && /^[^#[:space:]]/ && $1 !~ /\// { print $1 }' "$f"
+        awk '/^[[:space:]]*\[/ { line=$0; gsub(/^[[:space:]]*\[|\][[:space:]]*$/, "", line); gsub(/^[[:space:]]+|[[:space:]]+$/, "", line); s = (line != "yay"); next } s && $0 !~ /^[[:space:]]*(#|$)/ && $1 !~ /\// { print $1 }' "$f"
     done | sort -u
 }
 
@@ -144,7 +153,7 @@ _convert_names() {
         grep -Fxq -- "$CANON" "$file" && target=""
         tmp="$(mktemp)"
         awk -v n="$name" -v new="$CANON" -v target="[$target]" '
-            /^\[/ { sec = $0 }
+            /^[[:space:]]*\[/ { sec = $0; gsub(/^[[:space:]]+|[[:space:]]+$/, "", sec) }
             /^# não verificado/ { if (held != "") print held; held = $0; next }
             $1 == n { held = ""; if (sec == target && !done) { print new; done = 1 } next }
             { if (held != "") { print held; held = "" } print }
@@ -188,9 +197,10 @@ backend_migrate_hint() {
 backend_list() {
     local line ver
     while IFS= read -r line; do
-        if [[ "$line" == \[* ]]; then
-            echo -e "\n${BOLD}$line${NC}"
-        elif [[ "$line" =~ ^[^#[:space:]] ]]; then
+        if [[ "$line" =~ ^[[:space:]]*\[ ]]; then
+            echo -e "\n${BOLD}${line//[[:space:]]/}${NC}"
+        elif [[ "$line" =~ ^[[:space:]]*[^#[:space:]] ]]; then
+            line="${line#"${line%%[![:space:]]*}"}"
             line="${line%% *}"
             ver="${INSTALLED_VER[$line]:-}"
             if [[ -n "$ver" ]]; then
@@ -208,7 +218,16 @@ _comp_file() { echo "${CONF%/*}/comp.conf"; }
 _comp_section() {
     local f; f="$(_comp_file)"
     [[ -f "$f" ]] || return 0
-    awk -v sec="[$1]" '/^\[/ { s = ($0 == sec); next } s && /^[^#[:space:]]/' "$f"
+    awk -v sec="$1" '
+        /^[[:space:]]*\[/ {
+            line = $0
+            gsub(/^[[:space:]]*\[|\][[:space:]]*$/, "", line)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+            s = (line == sec)
+            next
+        }
+        s && $0 !~ /^[[:space:]]*(#|$)/
+    ' "$f"
 }
 
 _etc_lines() {
@@ -406,7 +425,7 @@ _comp_apply() {
 _apply_overlays() {
     local repo d have rc=0
     local repos=()
-    mapfile -t repos < <(sed -n 's/^\[\(.*\)\]$/\1/p' "$CONF" | grep -vx -e pacman -e yay -e gentoo | sort -u)
+    mapfile -t repos < <(sed -n 's/^[[:space:]]*\[[[:space:]]*\(.*[^[:space:]]\)[[:space:]]*\][[:space:]]*$/\1/p' "$CONF" | grep -vx -e pacman -e yay -e gentoo | sort -u)
     for repo in "${repos[@]:-}"; do
         [[ -n "$repo" ]] || continue
         have=0
@@ -429,6 +448,7 @@ backend_presync() {
 }
 
 cmd_comp() {
+    (( $# == 1 )) || die "Uso: comp save|apply|migrate"
     need_conf
     case "${1:-}" in
         save)    _comp_save 0 ;;
