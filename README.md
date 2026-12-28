@@ -228,11 +228,10 @@ As gerações ficam em `~/.local/state/arnyx/generations/`, com as 20 mais recen
 Os aliases (`arni`, `arns`, `arnr`, etc.) ficam documentados na seção `ALIASES FISH`
 dentro do próprio [`src/core.sh`](src/core.sh) (função `usage()`) — é a fonte única da verdade.
 
-Arquivos prontos pra copiar, gerados automaticamente a partir dali:
+Arquivos prontos pra copiar, gerados automaticamente a partir dos dois backends. Carregue os aliases comuns e também os específicos da sua distribuição:
 
-- [Fish](aliases/fish/aliases.fish)
-- [Bash / Zsh](aliases/sh/aliases.sh)
-
+- **Fish:** [comuns](aliases/fish/aliases.fish) · [Arch](aliases/fish/arch.fish) · [Gentoo](aliases/fish/gentoo.fish)
+- **Bash / Zsh:** [comuns](aliases/sh/aliases.sh) · [Arch](aliases/sh/arch.sh) · [Gentoo](aliases/sh/gentoo.sh)
 
 Para facilitar a atualização, o alias principal é `arnsu` (`arn self-update`). Também existem atalhos derivados: `arnsc` (verificar a release estável), `arnsd` (atualizar para a versão de desenvolvimento) e `arnsdc` (verificar a versão de desenvolvimento).
 
@@ -292,7 +291,7 @@ possível: `install`, `remove`, `sync`, `rebuild`, `search`, `list`,
 `diff`, `why`, `upgrade`, `edit`, `rollback` e `aliases install`
 funcionam igual. O que muda é o `unmask`.
 
-Além disso, o repositório tem um arquivo de aliases **específico do Gentoo** em [`aliases/fish/gentoo.fish`](aliases/fish/gentoo.fish) (escrito à mão, não é regenerado pelo `build-aliases.sh`). Ele adiciona `arnunmask` → `arn unmask`. Pra ativar, faça `source` desse arquivo no seu `config.fish` ou copie pra `~/.config/fish/conf.d/arnyx-gentoo.fish`.
+Os aliases específicos do Gentoo (`arnup` para Portage e `arnunmask`) ficam em [`aliases/fish/gentoo.fish`](aliases/fish/gentoo.fish) e [`aliases/sh/gentoo.sh`](aliases/sh/gentoo.sh). Esses arquivos são gerados automaticamente e devem ser carregados junto com os aliases comuns.
 
 ### `arn unmask <pkg>`
 

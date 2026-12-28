@@ -4,7 +4,7 @@ set -euo pipefail
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
-if ! git diff --cached --name-only | grep -qE '^(src/core\.sh|backends/.*\.sh)$'; then
+if ! git diff --cached --name-only | grep -qE '^(src/core\.sh|backends/.*\.sh|tools/build-arn\.sh|tools/build-aliases\.sh)$'; then
     exit 0
 fi
 
@@ -17,7 +17,7 @@ for backend in gentoo arch; do
     fi
 done
 
-echo ":: regenerando aliases/ a partir do bin/arn do Arch..."
+echo ":: regenerando aliases comuns e específicos de cada backend..."
 
 if ! ./tools/build-aliases.sh; then
     echo "✗ build-aliases.sh falhou — commit abortado." >&2
@@ -27,4 +27,4 @@ fi
 git add aliases/
 
 ./tools/build-arn.sh >/dev/null
-echo "✓ build ok, aliases/ atualizados e incluídos neste commit (bin/arn não é commitado)."
+echo "✓ build ok; aliases comuns e específicos atualizados (bin/arn não é commitado)."
