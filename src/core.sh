@@ -1361,7 +1361,7 @@ cmd_self_update() {
         case "$compare_status" in
             identical)
                 if [[ -n "$current_sha" && "$current_dirty" == 1 ]]; then
-                    no_update_message="Sua build ja usa o commit atual da main ($${main_sha:0:7})."
+                    no_update_message="Sua build ja usa o commit atual da main (${main_sha:0:7})."
                     warn "A build inclui modificacoes locais nao publicadas (.dirty)."
                     info "Nenhuma atualizacao remota disponivel. Sua build sera preservada."
                 elif [[ -n "$current_sha" ]]; then
