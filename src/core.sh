@@ -10,7 +10,7 @@ LOCK="${XDG_CONFIG_HOME:-$HOME/.config}/arnyx/packages.lock"
 RED=$'\033[0;31m'; GREEN=$'\033[0;32m'; YELLOW=$'\033[1;33m'
 BLUE=$'\033[0;34m'; CYAN=$'\033[0;36m'; BOLD=$'\033[1m'; NC=$'\033[0m'
 
-VERSION="0.9.0"
+VERSION="0.9.1"
 
 info()   { echo -e "${CYAN}::${NC} $*"; }
 ok()     { echo -e "${GREEN}✓${NC} $*"; }
@@ -1225,6 +1225,320 @@ _aliases_install() {
     info "Abra um terminal novo (ou rode: source $target) pra usar."
 }
 
+cmd_self_update() {
+    (( $# <= 2 )) || die "Uso: self-update [--check] [--dev]"
+
+    local check=0 mode=stable arg
+    for arg in "$@"; do
+        case "$arg" in
+            --check) check=1 ;;
+            --dev) mode=dev ;;
+            *) die "Uso: self-update [--check] [--dev]" ;;
+        esac
+    done
+
+    command -v curl >/dev/null 2>&1 || die "curl nao encontrado."
+    command -v tar >/dev/null 2>&1 || die "tar nao encontrado."
+    command -v sort >/dev/null 2>&1 || die "sort nao encontrado."
+    command -v readlink >/dev/null 2>&1 || die "readlink nao encontrado."
+
+    header "Arnyx Self Update"
+
+    local metadata latest_tag latest_version
+    local current_base current_commit="" current_dirty=0
+    local release_data release_sha main_data main_sha
+    local current_data current_sha compare_data compare_base
+    local compare_status target_version archive_url
+    local update_available=0 update_reason="" no_update_message=""
+    local newest_version tmp_dir source_dir candidate
+    local installed_bin install_dir confirm
+
+    info "Consultando ultima release do GitHub..."
+
+    metadata="$(curl -fsSL --retry 2 --connect-timeout 15 \
+        "https://api.github.com/repos/Thozs/Arnyx/releases/latest")" \
+        || die "Falha ao consultar o GitHub."
+
+    latest_tag="$(sed -n \
+        "s/^[[:space:]]*\"tag_name\":[[:space:]]*\"\([^\"]*\)\".*/\1/p" \
+        <<< "$metadata" | head -n1)"
+
+    [[ "$latest_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+        || die "Tag da ultima release invalida."
+
+    latest_version="${latest_tag#v}"
+    current_base="${VERSION%%-*}"
+    current_base="${current_base%%+*}"
+
+    if [[ "$VERSION" =~ \+g([[:xdigit:]]+)(\.dirty)?$ ]]; then
+        current_commit="${BASH_REMATCH[1],,}"
+        [[ -n "${BASH_REMATCH[2]:-}" ]] && current_dirty=1
+    fi
+
+    if [[ "$mode" == stable && "$VERSION" == "$latest_version" ]]; then
+        ok "Arnyx ja esta na ultima release ($latest_tag)."
+        return 0
+    fi
+
+    if [[ "$mode" == stable && -z "$current_commit" ]]; then
+        newest_version="$(printf "%s\n" "$current_base" "$latest_version" | sort -V | tail -n1)"
+
+        if [[ "$newest_version" == "$current_base" ]]; then
+            ok "Sua versao instalada ja esta na release mais recente ou e mais nova."
+            return 0
+        fi
+    fi
+
+    info "Consultando commit da release $latest_tag..."
+
+    release_data="$(curl -fsSL --retry 2 --connect-timeout 15 \
+        "https://api.github.com/repos/Thozs/Arnyx/commits/${latest_tag}")" \
+        || die "Falha ao consultar o commit da release."
+
+    release_sha="$(sed -n \
+        "s/^[[:space:]]*\"sha\":[[:space:]]*\"\([0-9a-fA-F]\{40\}\)\".*/\1/p" \
+        <<< "$release_data" | head -n1)"
+
+    [[ "$release_sha" =~ ^[[:xdigit:]]{40}$ ]] \
+        || die "Hash da release invalido."
+
+    if [[ -n "$current_commit" ]]; then
+        current_data="$(curl -fsSL --retry 2 --connect-timeout 15 \
+            "https://api.github.com/repos/Thozs/Arnyx/commits/${current_commit}")" \
+            || {
+                warn "O commit da sua build nao pode ser verificado no GitHub."
+                info "Nenhuma substituicao sera feita por seguranca."
+                return 0
+            }
+
+        current_sha="$(sed -n \
+            "s/^[[:space:]]*\"sha\":[[:space:]]*\"\([0-9a-fA-F]\{40\}\)\".*/\1/p" \
+            <<< "$current_data" | head -n1)"
+
+        [[ "$current_sha" =~ ^[[:xdigit:]]{40}$ ]] \
+            || die "Nao consegui identificar o commit da build instalada."
+    fi
+
+    if [[ "$mode" == dev ]]; then
+        info "Consultando ultimo commit da main..."
+
+        main_data="$(curl -fsSL --retry 2 --connect-timeout 15 \
+            "https://api.github.com/repos/Thozs/Arnyx/commits/main")" \
+            || die "Falha ao consultar a branch main."
+
+        main_sha="$(sed -n \
+            "s/^[[:space:]]*\"sha\":[[:space:]]*\"\([0-9a-fA-F]\{40\}\)\".*/\1/p" \
+            <<< "$main_data" | head -n1)"
+
+        [[ "$main_sha" =~ ^[[:xdigit:]]{40}$ ]] \
+            || die "Hash da main invalido."
+
+        target_version="${latest_version}-dev+g${main_sha:0:7}"
+        archive_url="https://github.com/Thozs/Arnyx/archive/${main_sha}.tar.gz"
+
+        if [[ -n "$current_sha" ]]; then
+            compare_base="$current_sha"
+        else
+            compare_base="$release_sha"
+        fi
+
+        if [[ "$compare_base" == "$main_sha" ]]; then
+            compare_status=identical
+        else
+            compare_data="$(curl -fsSL --retry 2 --connect-timeout 15 \
+                "https://api.github.com/repos/Thozs/Arnyx/compare/${compare_base}...${main_sha}")" \
+                || {
+                    warn "Nao consegui comparar os commits com seguranca."
+                    info "Nenhuma substituicao sera feita."
+                    return 0
+                }
+
+            compare_status="$(sed -n \
+                "s/^[[:space:]]*\"status\":[[:space:]]*\"\([^\"]*\)\".*/\1/p" \
+                <<< "$compare_data" | head -n1)"
+        fi
+
+        case "$compare_status" in
+            identical)
+                if [[ -n "$current_sha" && "$current_dirty" == 1 ]]; then
+                    no_update_message="Sua build ja usa o commit atual da main ($${main_sha:0:7})."
+                    warn "A build inclui modificacoes locais nao publicadas (.dirty)."
+                    info "Nenhuma atualizacao remota disponivel. Sua build sera preservada."
+                elif [[ -n "$current_sha" ]]; then
+                    no_update_message="Sua build ja utiliza o ultimo commit da main (${main_sha:0:7})."
+                else
+                    newest_version="$(printf "%s\n" "$current_base" "$latest_version" | sort -V | tail -n1)"
+                    if [[ "$newest_version" == "$latest_version" && "$current_base" != "$latest_version" ]]; then
+                        update_available=1
+                        update_reason="A main ja contem uma release mais recente que a instalada."
+                    else
+                        no_update_message="A main nao possui codigo mais recente que sua versao instalada."
+                    fi
+                fi
+                ;;
+            ahead)
+                update_available=1
+                update_reason="A main possui commits mais novos que sua build."
+                ;;
+            behind)
+                no_update_message="Sua build esta a frente da main. Nenhum downgrade sera feito."
+                ;;
+            diverged)
+                update_available=1
+                update_reason="O historico da sua build e da main divergiu. A instalacao trocara para a main."
+                ;;
+            *)
+                warn "Nao consegui determinar a relacao entre os commits."
+                info "Nenhuma substituicao sera feita."
+                return 0
+                ;;
+        esac
+
+    else
+        target_version="$latest_version"
+        archive_url="https://github.com/Thozs/Arnyx/archive/refs/tags/${latest_tag}.tar.gz"
+
+        if [[ -n "$current_sha" ]]; then
+            compare_base="$current_sha"
+
+            if [[ "$compare_base" == "$release_sha" ]]; then
+                compare_status=identical
+            else
+                compare_data="$(curl -fsSL --retry 2 --connect-timeout 15 \
+                    "https://api.github.com/repos/Thozs/Arnyx/compare/${compare_base}...${release_sha}")" \
+                    || {
+                        warn "Nao consegui comparar sua build com a release."
+                        info "Nenhuma substituicao sera feita."
+                        return 0
+                    }
+
+                compare_status="$(sed -n \
+                    "s/^[[:space:]]*\"status\":[[:space:]]*\"\([^\"]*\)\".*/\1/p" \
+                    <<< "$compare_data" | head -n1)"
+            fi
+
+            case "$compare_status" in
+                identical)
+                    if (( current_dirty )); then
+                        no_update_message="Sua build ja parte do commit da ultima release ($latest_tag)."
+                        warn "Sua build tambem contem modificacoes locais nao publicadas (.dirty)."
+                        info "A release nao possui codigo mais recente. Build preservada."
+                    else
+                        no_update_message="Sua build ja contem o codigo da ultima release ($latest_tag)."
+                    fi
+                    ;;
+                ahead)
+                    update_available=1
+                    update_reason="A release possui commits mais novos que sua build."
+                    ;;
+                behind)
+                    no_update_message="Sua build de desenvolvimento esta a frente da ultima release. Nenhum downgrade sera feito."
+                    ;;
+                diverged)
+                    update_available=1
+                    update_reason="A release e sua build possuem historicos diferentes. A instalacao trocara para a release estavel."
+                    ;;
+                *)
+                    warn "Nao consegui determinar a relacao entre os commits."
+                    info "Nenhuma substituicao sera feita."
+                    return 0
+                    ;;
+            esac
+        else
+            newest_version="$(printf "%s\n" "$current_base" "$latest_version" | sort -V | tail -n1)"
+
+            if [[ "$newest_version" == "$latest_version" ]]; then
+                update_available=1
+                update_reason="Existe uma release estavel mais recente."
+            else
+                no_update_message="Sua versao instalada ja esta mais recente que a release."
+            fi
+        fi
+    fi
+
+    if (( ! update_available )); then
+        ok "$no_update_message"
+        return 0
+    fi
+
+    info "Versao instalada: $VERSION"
+    info "Versao disponivel: $target_version"
+    warn "$update_reason"
+
+    if (( check )); then
+        info "Rode: arn self-update"
+        [[ "$mode" == dev ]] && info "Canal experimental: arn self-update --dev"
+        return 0
+    fi
+
+    if (( current_dirty )); then
+        warn "Sua build contem modificacoes locais (.dirty)."
+        warn "O codigo remoto substituira essas modificacoes no executavel instalado."
+    fi
+
+    echo
+    read -r -p "Instalar Arnyx $target_version agora? [s/N] " confirm
+
+    [[ "$confirm" =~ ^[sS]$ ]] || {
+        info "Atualizacao cancelada."
+        return 0
+    }
+
+    tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/arnyx-update.XXXXXX")" \
+        || die "Nao foi possivel criar diretorio temporario."
+
+    trap "rm -rf -- \"$tmp_dir\"" EXIT
+
+    header "Baixando codigo-fonte"
+
+    curl -fL --retry 2 --connect-timeout 15 \
+        "$archive_url" -o "$tmp_dir/source.tar.gz" \
+        || die "Falha ao baixar o codigo-fonte."
+
+    tar -xzf "$tmp_dir/source.tar.gz" -C "$tmp_dir" \
+        || die "Falha ao extrair o codigo-fonte."
+
+    source_dir=""
+    for candidate in "$tmp_dir"/*; do
+        if [[ -d "$candidate" && -f "$candidate/tools/build-arn.sh" ]]; then
+            source_dir="$candidate"
+            break
+        fi
+    done
+
+    [[ -n "$source_dir" ]] || die "Estrutura do repositorio nao encontrada."
+
+    header "Compilando $target_version"
+
+    (
+        cd "$source_dir" &&
+        bash tools/build-arn.sh "--version=$target_version"
+    ) || die "Falha ao compilar Arnyx."
+
+    [[ -s "$source_dir/bin/arn" ]] || die "Executavel nao foi gerado."
+    bash -n "$source_dir/bin/arn" || die "Executavel gerado invalido."
+
+    installed_bin="$(readlink -f -- "${BASH_SOURCE[0]}")" \
+        || die "Nao foi possivel localizar o executavel atual."
+
+    [[ -f "$installed_bin" ]] || die "Executavel atual nao encontrado."
+    install_dir="$(dirname "$installed_bin")"
+
+    header "Instalando"
+
+    if [[ -w "$install_dir" ]]; then
+        install -Dm755 "$source_dir/bin/arn" "$installed_bin" \
+            || die "Falha ao instalar executavel."
+    else
+        command -v sudo >/dev/null 2>&1 || die "sudo nao encontrado."
+        sudo install -Dm755 "$source_dir/bin/arn" "$installed_bin" \
+            || die "Falha ao instalar com sudo."
+    fi
+
+    ok "Arnyx atualizado para $target_version!"
+    info "Configuracoes, lock, historico e arn-query preservados."
+}
+
 cmd_aliases() {
     (( $# == 1 )) || die "Uso: arn aliases install"
     case "${1:-}" in
@@ -1299,6 +1613,7 @@ ${BOLD}COMANDOS${NC}
   comp save|apply         [Gentoo] Salva/aplica USE, keywords, licenças e flags no comp.conf
   comp migrate            [Gentoo] Converte nomes antigos do .conf para categoria/nome
   aliases install         Instala os aliases automaticamente (fish, via conf.d)
+  self-update [--check] [--dev] Atualiza Arnyx (release estavel ou main)
 
 ${BOLD}ALIASES FISH${NC}
   arni                    → arn install
@@ -1316,6 +1631,10 @@ ${BOLD}ALIASES FISH${NC}
   arnm                    → arn manage
   arnma                   → arn manage --all
   arnrb                   → arn rollback
+  arnsu                   → arn self-update
+  arnsc                   → arn self-update --check
+  arnsd                   → arn self-update --dev
+  arnsdc                  → arn self-update --dev --check
 
 ${BOLD}CONF${NC}: $CONF
 ${BOLD}LOCK${NC}: $LOCK
@@ -1324,7 +1643,7 @@ EOF
 }
 
 case "${1:-help}" in
-    aliases|help|-h|--help|version|-v|--version) ;;
+    aliases|self-update|help|-h|--help|version|-v|--version) ;;
     *) _check_aliases_nag ;;
 esac
 
@@ -1345,6 +1664,7 @@ case "${1:-help}" in
     unmask)  shift; cmd_unmask "$@" ;;
     rollback) shift; cmd_rollback "$@" ;;
     aliases) shift; cmd_aliases "$@" ;;
+    self-update) shift; cmd_self_update "$@" ;;
     comp)    shift; declare -F cmd_comp >/dev/null || die "Disponível só no Gentoo."; cmd_comp "$@" ;;
     version|-v|--version)
         (( $# == 1 )) || die "Uso: arn version"

@@ -47,27 +47,23 @@ Sistemas Arch e Gentoo não têm um jeito nativo de dizer *"esse é o conjunto e
 
 | Comando | O que faz |
 |---|---|
-| `arn install <pkg>` | Detecta a fonte, adiciona ao `.conf` e instala. Se já estiver no `.conf` mas desatualizado, pergunta antes de atualizar. |
-| `arn init` | Cria o arquivo `packages.conf` inicial. |
-| `arn add <pacman&#124;yay> <pkg>` | Adiciona ao `.conf` e instala numa seção específica. |
+| `arn init` | Cria o `packages.conf` inicial. |
+| `arn install <pkg>` | Detecta a fonte, adiciona ao `.conf` e instala. |
+| `arn add <fonte> <pkg>` | Adiciona e instala usando uma fonte específica. |
 | `arn remove <pkg>` | Remove do `.conf` e desinstala. |
-| `arn search <termo>` | Busca no repo oficial + AUR (Arch) / GURU (Gentoo), menu fzf pra instalar direto |
-| `arn manage` | Menu interativo (fzf) mostrando só o que precisa de decisão — pendente ou instalado manualmente |
-| `arn manage --all` | Menu fzf com a lista completa, incluindo pacotes já 100% ok |
-| `arn sync` | Instala o que falta do `.conf` (não remove nada) |
-| `arn rebuild` | Sincronização completa: instala o que falta + remove o que saiu do `.conf` (pede confirmação `[s/N]` antes de remover) |
-| `arn rebuild --dry-run` | Mostra o que seria instalado/removido, sem aplicar nada |
-| `arn diff` | Compara `.conf`, `.lock` e sistema real |
-| `arn why` | Por que está instalado: declarado por você ou dependência de quê |
-| `arn list` | Lista tudo com versão e status |
-| `arn upgrade` | Atualiza todos os pacotes (pacman + AUR / Portage) |
-| `arn upgrade pacman` | Atualiza somente repositórios oficiais (Arch) |
-| `arn upgrade yay` | Atualiza somente pacotes AUR (Arch) |
-| `arn unmask <pkg>` | **[Gentoo]** Desmascara pacote específico, extrai as entradas úteis do Portage e grava por pacote em `/etc/portage/` (ver [Gentoo](#gentoo-beta)) |
-| `arn rollback` | Menu fzf com as gerações salvas (snapshots de sync/rebuild) |
-| `arn rollback [N]` | Restaura o .conf da geração N direto |
-| `arn edit` | Abre o `.conf` no `$EDITOR` |
-| `arn aliases install` | Instala os aliases do fish automaticamente |
+| `arn search <termo>` | Pesquisa pacotes e permite instalá-los pelo fzf. |
+| `arn manage [--all]` | Menu interativo para gerenciar pacotes. `--all` mostra todos. |
+| `arn sync` | Instala pacotes pendentes do `.conf`, sem remover nada. |
+| `arn rebuild [--dry-run]` | Reconcilia o sistema com o `.conf`: instala o que falta e remove o que saiu, com confirmação. `--dry-run` apenas simula. |
+| `arn diff` | Compara `.conf`, `.lock` e sistema real. |
+| `arn why <pkg>` | Explica por que um pacote está instalado. |
+| `arn list` | Lista pacotes com versão e status. |
+| `arn upgrade [fonte]` | Atualiza todos os pacotes ou uma fonte específica. |
+| `arn unmask <pkg>` | **[Gentoo]** Desmascara um pacote. |
+| `arn rollback [N]` | Abre o histórico ou restaura uma geração específica. |
+| `arn edit` | Abre o `.conf` no editor configurado. |
+| `arn aliases install` | Instala os aliases automaticamente no Fish. |
+| `arn self-update [--check] [--dev]` | Atualiza o próprio Arnyx. Usa releases estáveis por padrão; `--dev` utiliza a `main` e `--check` apenas verifica. |
 
 Por baixo:
 - **Parsing do `.conf` em `awk`/`grep` puro** — sem dependência de linguagem pesada no dia a dia
@@ -237,6 +233,9 @@ Arquivos prontos pra copiar, gerados automaticamente a partir dali:
 - [Fish](aliases/fish/aliases.fish)
 - [Bash / Zsh](aliases/sh/aliases.sh)
 
+
+Para facilitar a atualização, o alias principal é `arnsu` (`arn self-update`). Também existem atalhos derivados: `arnsc` (verificar a release estável), `arnsd` (atualizar para a versão de desenvolvimento) e `arnsdc` (verificar a versão de desenvolvimento).
+
 ## Automatização do Aliases (Fish)
 
 ```bash
@@ -319,11 +318,7 @@ O fluxo é:
 7. Descarta o arquivo temporário do Portage — o conteúdo útil já
    foi extraído no passo anterior, então ele vira só lixo acumulando
 
-**Nada é escrito em `/etc/portage` sem sua confirmação.** Se você
-responder `N` no passo 6, a proposta do Portage fica pendente como
-`._cfg*` — o Arnyx avisa no fim de `sync`/`rebuild`/`install`/`upgrade`
-se existirem pendentes, e o comando pra resolvê-las é
-`sudo etc-update` (ou `sudo dispatch-conf`).
+**O Arnyx só grava as alterações nos arquivos ativos de `/etc/portage` após sua confirmação.** Se você recusar a aplicação, os arquivos de proposta `._cfg*` criados pelo Portage permanecem pendentes. O Arnyx avisa sobre eles ao fim de `sync`/`rebuild`/`install`/`upgrade`; para resolvê-los, use `sudo etc-update` (ou `sudo dispatch-conf`).
 
 #### Gate de licença
 

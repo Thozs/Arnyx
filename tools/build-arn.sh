@@ -6,9 +6,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
 
 BACKEND=""
+VERSION_OVERRIDE=""
+
 for arg in "$@"; do
     case "$arg" in
         --backend=*) BACKEND="${arg#--backend=}" ;;
+        --version=*) VERSION_OVERRIDE="${arg#--version=}" ;;
         *) echo "Erro: argumento desconhecido '$arg' (use --backend=arch ou --backend=gentoo)." >&2; exit 1 ;;
     esac
 done
@@ -29,6 +32,37 @@ fi
 CORE="$REPO_ROOT/src/core.sh"
 OUT="$REPO_ROOT/bin/arn"
 GLUE_FILES=()
+
+# Detect Arnyx version from Git tags or an explicit override.
+BUILD_VERSION="${VERSION_OVERRIDE:-}"
+
+if [[ -z "$BUILD_VERSION" ]]; then
+    GIT_DESCRIBE="$(git -C "$REPO_ROOT" describe \
+        --tags --long --dirty --match "v[0-9]*" 2>/dev/null || true)"
+
+    if [[ "$GIT_DESCRIBE" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-([0-9]+)-g([[:xdigit:]]+)(-dirty)?$ ]]; then
+        BASE_VERSION="${BASH_REMATCH[1]}"
+        COMMITS_AHEAD="${BASH_REMATCH[2]}"
+        COMMIT_HASH="${BASH_REMATCH[3]}"
+        DIRTY="${BASH_REMATCH[4]}"
+
+        if [[ "$COMMITS_AHEAD" == "0" && -z "$DIRTY" ]]; then
+            BUILD_VERSION="$BASE_VERSION"
+        else
+            BUILD_VERSION="${BASE_VERSION}-dev.${COMMITS_AHEAD}+g${COMMIT_HASH}"
+            [[ "$DIRTY" == "-dirty" ]] && BUILD_VERSION+=".dirty"
+        fi
+    else
+        VERSION_LINE="$(grep -m1 "^VERSION=" "$CORE" || true)"
+        BUILD_VERSION="${VERSION_LINE#VERSION=\"}"
+        BUILD_VERSION="${BUILD_VERSION%\"}"
+    fi
+fi
+
+if [[ ! "$BUILD_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.+-]+)?$ ]]; then
+    echo "Erro: versao invalida: $BUILD_VERSION" >&2
+    exit 1
+fi
 
 case "$BACKEND" in
     arch)
@@ -67,6 +101,16 @@ mkdir -p "$(dirname "$OUT")"
 } > "$OUT"
 
 chmod +x "$OUT"
+
+# Stamp the detected version into the generated executable.
+if ! grep -q "^VERSION=\"[^\"]*\"$" "$OUT"; then
+    echo "Erro: variavel VERSION nao encontrada no executavel gerado." >&2
+    exit 1
+fi
+
+sed -i "s/^VERSION=\"[^\"]*\"$/VERSION=\"$BUILD_VERSION\"/" "$OUT"
+
+echo "✓ Arnyx version: $BUILD_VERSION"
 
 if [[ "$BACKEND" == "gentoo" ]]; then
     # No core, "pacman" é só o rótulo da fonte primária (sem chamada ao
